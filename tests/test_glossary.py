@@ -1,0 +1,81 @@
+"""Glossary: transcript repair, masking, and fact-loss protection."""
+
+from __future__ import annotations
+
+from aivoice.text.glossary import Glossary, Term
+
+
+def _g() -> Glossary:
+    return Glossary(
+        [
+            Term("Kubernetes", ("cooper netties", "k8s")),
+            Term("Ayesha Khan", ("aisha khan",)),
+            Term("INR 4,500", ("4500 rupees", "forty five hundred rupees")),
+        ],
+        protected_patterns=[r"\b(?:USD|INR)\s?\d[\d,]*(?:\.\d+)?\b"],
+        fuzzy_threshold=0.88,
+    )
+
+
+def test_exact_variant_correction():
+    text, fixes = _g().correct_transcript("we deploy to cooper netties tonight")
+    assert "Kubernetes" in text
+    assert fixes and fixes[0].exact
+
+
+def test_fuzzy_correction():
+    text, fixes = _g().correct_transcript("the kubernetis cluster is down")
+    assert "Kubernetes" in text
+    assert any(not f.exact for f in fixes)
+
+
+def test_does_not_touch_unrelated_words():
+    text, fixes = _g().correct_transcript("the cooperative team met yesterday")
+    assert "Kubernetes" not in text
+    assert not fixes
+
+
+def test_mask_and_restore_roundtrip():
+    g = _g()
+    masked = g.protect("Kubernetes costs INR 5000 and Ayesha Khan approved it")
+    assert "Kubernetes" not in masked.text
+    assert "Ayesha Khan" not in masked.text
+    assert "INR 5000" not in masked.text
+    restored, lossless = g.restore(masked.text, masked)
+    assert lossless
+    assert "Kubernetes" in restored and "Ayesha Khan" in restored and "INR 5000" in restored
+
+
+def test_fact_loss_falls_back_to_original():
+    g = _g()
+    original = "Kubernetes costs INR 5000"
+    masked = g.protect(original)
+    out = g.apply_llm_output(original, "The cluster is expensive.", masked, strict=True)
+    assert out == original
+
+
+def test_empty_llm_output_falls_back():
+    g = _g()
+    masked = g.protect("Kubernetes is ready")
+    assert g.apply_llm_output("Kubernetes is ready", "", masked) == "Kubernetes is ready"
+
+
+def test_stt_prompt_lists_canonical_terms():
+    prompt = _g().stt_prompt()
+    assert "Kubernetes" in prompt and "Ayesha Khan" in prompt
+
+
+def test_llm_can_reorder_masks():
+    g = _g()
+    masked = g.protect("Ayesha Khan approved INR 4,500 for Kubernetes")
+    # Model reorders the sentence but keeps the masks.
+    llm = f"{masked.text.split()[0]} approved the budget for {masked.text.split()[-1]}"
+    out = g.apply_llm_output("Ayesha Khan approved INR 4,500 for Kubernetes", llm, masked)
+    assert "Ayesha Khan" in out and "Kubernetes" in out
+
+
+def test_empty_glossary_is_inert():
+    g = Glossary()
+    text, fixes = g.correct_transcript("anything at all")
+    assert text == "anything at all" and not fixes
+    assert g.stt_prompt() is None

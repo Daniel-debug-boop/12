@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+build/
+dist/
+
+# User data (models, logs, runtime artifacts) - see data root in aivoice/config.py
+models/
+logs/
+out/
+packs/
+voices/
+*.jsonl
+
+# Session / local tooling
+.freebuff/
+.env
+*.swp
+.DS_Store

@@ -1,0 +1,31 @@
+{
+  "_comment": "Business glossary. Canonical spellings are enforced end-to-end. Variants capture how STT tends to mishear a term. protected_patterns are masked before the LLM and restored verbatim.",
+  "fuzzy_threshold": 0.9,
+  "max_window": 4,
+  "terms": [
+    { "canonical": "Kubernetes", "variants": ["cooper netties", "kuberneties", "k8s", "k 8 s"] },
+    { "canonical": "PostgreSQL", "variants": ["post gress", "postgres q l", "post gres"] },
+    { "canonical": "FastAPI", "variants": ["fast api", "fast a p i"] },
+    { "canonical": "PyTorch", "variants": ["pie torch", "py torch"] },
+    { "canonical": "Gemma 3", "variants": ["gemma three", "gemma free"] },
+    { "canonical": "Kokoro", "variants": ["kokoro tts", "ko koro"] },
+    { "canonical": "Waydroid", "variants": ["way droid", "waydriod"] },
+    { "canonical": "Nexora Labs", "variants": ["nexora labs", "nexora lab", "nexora"] },
+    { "canonical": "Ayesha Khan", "variants": ["aisha khan", "ayesha kaan"] },
+    { "canonical": "INR 4,500", "variants": ["forty five hundred rupees", "4500 rupees", "four thousand five hundred rupees"] },
+    { "canonical": "Docker", "variants": ["docker's", "dockers"] },
+    { "canonical": "Nginx", "variants": ["engine x", "n ginx", "en jinx"] },
+    { "canonical": "Stripe", "variants": ["strype", "stripe's"] },
+    { "canonical": "Steam Deck", "variants": ["steamdeck", "steam dick"] },
+    { "canonical": "Valorant", "variants": ["value rant", "val rant", "valor ant"] },
+    { "canonical": "RTX 4070", "variants": ["r t x forty seventy", "rtx four zero seven zero"] },
+    { "canonical": "Discord", "variants": ["dis cord", "discorde"] }
+  ],
+  "protected_patterns": [
+    "\\b(?:USD|INR|EUR|PKR|GBP|AED)\\s?\\d[\\d,]*(?:\\.\\d+)?\\b",
+    "\\b\\d[\\d,]*(?:\\.\\d+)?\\s?(?:USD|INR|EUR|PKR|GBP|AED|rupees|dollars|euros)\\b",
+    "\\b\\d{1,2}(?::\\d{2})?\\s?(?:a\\.?m\\.?|p\\.?m\\.?)\\b",
+    "\\b\\d{1,2}:\\d{2}\\b",
+    "\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b"
+  ]
+}

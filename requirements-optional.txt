@@ -1,0 +1,17 @@
+# Optional quality upgrades. These are NOT installed by default because they
+# conflict with numpy 2.x or add ~1 GB of torch.
+#
+# DeepFilterNet 3: best-in-class denoising, but pins numpy<2.0 and drags in
+# torch. Install into a SEPARATE venv and use the `deepfilter` CLI backend:
+#   python3.12 -m venv .venv-dfn && .venv-dfn/bin/pip install deepfilternet==0.5.6
+# then set denoise.backend: deepfilter and denoise.deepfilter_cmd to the binary.
+#
+# pyrnnoise: tiny C extension, works with numpy 2.x:
+#   pip install pyrnnoise
+#
+# piper-tts: the default fast TTS backend (~10x faster than Kokoro on CPU).
+#   pip install piper-tts
+# (Kokoro remains the fallback; no extra install is needed for it.)
+#
+# silero-vad (torch version): only needed if you prefer torch over ONNX.
+#   pip install silero-vad

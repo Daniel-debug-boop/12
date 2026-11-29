@@ -1,0 +1,13 @@
+.git
+.freebuff
+.venv
+.pytest_cache
+__pycache__
+**/__pycache__
+*.egg-info
+models
+out
+logs
+dist
+*.tar.gz
+*.whl

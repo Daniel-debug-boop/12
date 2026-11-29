@@ -1,0 +1,320 @@
+# Troubleshooting
+
+This page collects the most common failure modes and their fixes. If you get a
+new error, first run `aivoice doctor` — it prints a checklist of the environment
+and model integrity.
+
+---
+
+## Platforms
+
+**Linux (PulseAudio / PipeWire) is the primary, fully-tested target** — the
+virtual microphone (`AI_Virtual_Mic` sink + `AI_Clean_Mic` source) is a
+PulseAudio module and everything in `scripts/` assumes a `pactl`-compatible
+server.
+
+**macOS.** Capture and playback work via PortAudio/CoreAudio out of the box
+(`aivoice run`, `aivoice once`, `aivoice say`). What does *not* exist natively
+is the virtual microphone — macOS has no equivalent of a PulseAudio null-sink.
+You need a virtual audio device, e.g. **[BlackHole](https://salesmanthago.com/blackhole/)**
+(or a third-party loopback): install it, then point the output at its device:
+
+```bash
+aivoice run --output-device "BlackHole"
+# in Zoom/Discord/Meet select "BlackHole 2ch" as the microphone
+```
+
+**Windows.** Run the whole thing inside **WSL2 (Ubuntu 24.04)** — that is the
+recommended path and is exactly the tested target. Inside WSL2, audio needs a
+host `pulseaudio` (or PipeWire) you can reach from the VM; the simplest setup
+is to run the live pipeline where PulseAudio lives. For pure file processing
+(`aivoice once in.wav`) WSL2 needs no audio server at all:
+
+```bash
+./scripts/install_system.sh --skip-models   # then `aivoice download`
+aivoice once in.wav -o out.wav
+```
+
+There is no native-Windows installer because PortAudio virtual-sink routing and
+the `pactl` scripts do not map onto Windows. If you only need the models to run
+elsewhere, copy the `models/` directory (see Data root below) — the checksums
+are what matter, not the path.
+
+---
+
+## 1. PulseAudio connection refused
+
+```
+Connection failure: Connection refused
+pa_context_connect() failed
+```
+
+**Fix:** Start PulseAudio:
+
+```bash
+pulseaudio --start --exit-idle-time=-1
+```
+
+You only need this once per container/session. If PulseAudio is already running
+but under PipeWire, you may need:
+
+```bash
+wireplumber --start
+```
+
+or (minimal):
+
+```bash
+pipewire
+pipewire-pulse
+```
+
+You can verify it works:
+
+```bash
+pactl info > /dev/null && echo "OK"
+```
+
+---
+
+## 2. SoundDevice can't open the capture device
+
+```
+sounddevice.PortAudioError: invalid input parameters.
+```
+
+**Fix:** List devices and confirm the name:
+
+```bash
+aivoice devices
+```
+
+If you see a PulseAudio source (e.g. `FakeMic.monitor` or `AI_Clean_Mic`), use
+that as `input_device`:
+
+```bash
+aivoice run --input-device "FakeMic.monitor"
+```
+
+If your physical mic isn't listed, check it with `arecord -l` and `pactl list
+short sources`. Make sure it's not muted in alsamixer or PulseAudio.
+
+---
+
+## 3. Virtual mic not visible to Zoom/Discord
+
+The virtual sink/source are PulseAudio modules, so they live in the PulseAudio
+server's namespace. Make sure:
+
+1. `bash scripts/virtual_mic.sh on` was run and printed `created sink AI_Virtual_Mic
+   ...` and `created source AI_Clean_Mic ...`.
+2. `aivoice route status` shows `on` for both sink and source.
+3. In Zoom/Discord/Meet/Waydroid you select **"AI_Clean_Microphone"** (that is
+   the source name). The output goes to the virtual sink — select your normal
+   headphones/speakers as usual.
+
+If the sink/source disappears after a reboot, re-install the systemd user
+service:
+
+```bash
+bash scripts/virtual_mic.sh service-install
+```
+
+---
+
+## 4. Models download fails or checksum mismatch
+
+**Fix:** Re-download and re-verify:
+
+```bash
+python -m aivoice download --force --verify
+```
+
+If the download keeps failing, the network may block Hugging Face. Try a proxy
+or download manually:
+
+```bash
+wget --no-check-certificate \
+  https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q4_K_M.gguf \
+  -O models/google_gemma-3-1b-it-Q4_K_M.gguf
+wget \
+  https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.onnx \
+  -O models/kokoro-v1.0.onnx
+wget \
+  https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin \
+  -O models/voices-v1.0.bin
+sha256sum models/google_gemma-3-1b-it-Q4_K_M.gguf \
+  models/kokoro-v1.0.onnx \
+  models/voices-v1.0.bin
+```
+
+The expected hashes:
+
+```
+Google Gemma:    12bf0fff8815d5f73a3c9b586bd8fee8e7b248c935de70dec367679873d0f29d
+Kokoro ONNX:     beb0d1848dee9a49da392cc3df26958d46cfa35d321edf434f52949153f0df3a
+Voices:          bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d
+```
+
+If you have **disk space issues** (free < 1.5 GB), you can skip the Whisper
+model:
+
+```bash
+python -m aivoice download --only vad,tts,llm
+```
+
+---
+
+## 5. selftest / once fails on Silero short-frame error
+
+```
+Pad reflect: post-pad (64) exceeds maximum allowed (31)
+```
+
+**Fix:** This happens when the test WAV length is not a multiple of 512 samples
+(30 ms @ 16 kHz). The Silero VAD code now pads the last frame silently. You
+should not see this any more after the `aivoice/audio/vad.py` fix.
+
+If you still see it, make sure you downloaded the model:
+
+```bash
+python -m aivoice download
+```
+
+---
+
+## 6. Gemma Q4_K_M takes > 10 s per turn
+
+This is **normal on 2 vCPU** without AVX-512. The model runs at roughly 13
+tokens/sec when warm. Cold starts are slower because the first few tokens pay
+the `use_mmap` + `use_mlock` overhead.
+
+**What you can try:**
+
+* Add more threads: `--set llm.n_threads=4`. But the 2-core container only has
+  ~13 tok/s regardless — adding threads just yields context-switch overhead.
+* Use `--set llm.enabled=false` for pure transcript passthrough.
+* Upgrade to a machine with 4+ physical cores or a GPU.
+
+**RTF ~1.1x** — each second of audio takes ~1.1 s of wall-clock time. That is
+the real-world limit on this hardware.
+
+---
+
+## 7. TTS "Real-time factor" (RTF) > 1.5
+
+TTS used to be the second-biggest bottleneck after the LLM. Piper medium is the
+default and runs at RTF ~0.1 (a clause in ~0.4 s); Kokoro fp32 is RTF ~1.1 and
+Kokoro int8 is RTF ~2.2 on CPUs without VNNI.
+
+**Fixes:**
+
+* Use the default Piper voice (`tts.backend: piper`). Run `aivoice download` if
+  `models/piper/en_US-lessac-medium.onnx` is missing; the code falls back to
+  Kokoro only if Piper is unavailable.
+* If you prefer Kokoro, keep fp32 (`tts.backend: kokoro`, model
+  `kokoro-v1.0.onnx`) and pin `tts.n_threads: 1` — int8 is slower on CPUs
+  without VNNI.
+* Set `tts.speed: 1.0` — slower speeds may be slower to compute, not just more
+  frames.
+* If you installed DeepFilterNet separately, enable it and set
+  `denoise.backend: deepfilter` (but expect numpy<2 conflicts).
+
+---
+
+## 8. Inbound translation captures itself (audio loop)
+
+When you run `aivoice inbound`, it monitors the default sink monitor. If your
+output device feeds back into the same monitor, the translation is captured
+again and you hear yourself echoed back.
+
+**Fix:** Make sure the **output sink** (headphones) and the **input source**
+(monitor of the *other* sink) are different. If you only have one device:
+
+```bash
+# Disable inbound translate (just echo transcript)
+aivoice inbound --no-translate
+
+# Or set your headphones as the output and a different monitor as input
+aivoice inbound --output "alsa_output.pci-0000_00_1b.0.analog-stereo"
+```
+
+Check: `pactl list short sources | grep monitor` and `pactl list short sinks`.
+
+---
+
+## 9. Packs not loading
+
+After `aivoice packs use my-pack`, the config may not change if:
+
+* The pack's `pack.json` has keys outside `_ALLOWED` — they are silently ignored.
+* There's a syntax error in `glossary.json` — the pack loads but the glossary
+  is skipped.
+* The pack was installed into a non-default directory — `aivoice packs list`
+  shows where each pack lives.
+
+**Fix:**
+
+```bash
+aivoice packs list           # check the active pack
+aivoice doctor               # verify nothing is broken
+```
+
+---
+
+## 10. Python 3.14 "too new" import errors
+
+The project requires `>=3.10,<3.14`. On 3.14:
+
+* `llama-cpp-python` prebuilt wheels stop at v0.3.19 (too old for Gemma 3).
+* `kokoro-onnx>=0.4.9` pins `numpy>=2.0.2` which may work, but the project
+  pinning is `numpy>=2.0,<3` which should still be fine.
+
+**Fix:** Pin to Python 3.12 if you can:
+
+```bash
+# in a Docker or venv:
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install -U pip
+python3 -m pip install setuptools==72 "numpy>=2.0,<3" ...
+```
+
+If you must use 3.14, you will need to **build** `llama-cpp-python` from source
+with the latest `cmake` and `pybind11`, and possibly rebuild `onnxruntime`.
+
+---
+
+## 11. Bad audio quality / "garbage" output
+
+Possible causes:
+
+* **Sample-rate mismatch:** models expect 16 kHz. If your mic is 48 kHz, the
+  resampler adds artefacts. Verify: `pactl list sinks` and `pactl list sources`
+  should show 16 kHz for the virtual sink source.
+* **No denoising:** If the mic is near a fan, the spectral gate should help.
+  Set `denoise.strength: 0.9` for aggressive cleaning.
+* **LLM drops names/numbers:** The glossary is the safety net — check that the
+  price/name appears in `config/glossary.json`. If not, add it.
+
+---
+
+## 12. Missing commands / subcommands
+
+If `aivoice <cmd>` says "there is no such subcommand", make sure the package is
+installed in development mode:
+
+```bash
+pip install -e .
+```
+
+If that doesn't help, check the version:
+
+```bash
+aivoice --version
+# should say aivoice 1.0.0
+```
+
+If it says "no such command", the entry point may be mis-configured in
+`pyproject.toml` — the `aivoice.cli:main` function must be registered under
+`[project.scripts]`.

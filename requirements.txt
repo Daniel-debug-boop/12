@@ -1,0 +1,15 @@
+# ---- Core runtime (CPU-first, Python 3.10-3.13) -----------------------------
+# numpy 2.x is required by kokoro-onnx >=0.4.9. This is why DeepFilterNet is an
+# OPTIONAL extra (it pins numpy<2) and the default denoiser is our built-in
+# spectral gate. See docs/ARCHITECTURE.md "Why not DeepFilterNet by default".
+numpy>=2.0,<3
+sounddevice>=0.5.1
+soundfile>=0.12.1
+soxr>=0.5.0
+onnxruntime>=1.20,<2
+faster-whisper>=1.1,<2
+piper-tts>=1.2,<2      # default fast TTS on CPU (RTF ~0.1)
+kokoro-onnx>=0.4.9,<0.7
+huggingface-hub>=0.27
+PyYAML>=6.0
+tqdm>=4.66

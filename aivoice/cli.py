@@ -1,0 +1,716 @@
+"""Command line interface.
+
+    aivoice run                 live pipeline (mic -> virtual mic)
+    aivoice run --ptt           push-to-talk (socket / stdin / global key)
+    aivoice inbound             translate the other person's voice to headphones
+    aivoice once in.wav -o out.wav
+    aivoice say "hello"         speak into the virtual mic
+    aivoice transcribe in.wav
+    aivoice bench               per-stage latency percentiles
+    aivoice selftest            real TTS->STT->LLM->TTS round trip
+    aivoice doctor              environment / model / audio health
+    aivoice devices             list PortAudio devices
+    aivoice route on|off|status manage the PulseAudio virtual mic
+    aivoice profile             detect the active app / latency profile
+    aivoice packs list|install|use|remove  language/accent packs
+    aivoice download            fetch the models (~1.24 GB)
+    aivoice config              print effective configuration
+    aivoice glossary            inspect the business glossary
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.metadata
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from . import __version__
+from .config import PROJECT_ROOT, Config, dump_config, load_config
+from .errors import AIVoiceError
+from .logging_setup import setup_logging
+from .metrics import Stats, benchmark
+
+
+# --------------------------------------------------------------------------- #
+# Parser
+# --------------------------------------------------------------------------- #
+def _common() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(add_help=False)
+    p.add_argument("--config", metavar="FILE", help="extra YAML config (merged over defaults)")
+    p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                   help="override any config key, e.g. --set tts.voice=am_michael")
+    p.add_argument("--log-level", default=None, help="DEBUG|INFO|WARNING|ERROR")
+    p.add_argument("--quiet", action="store_true", help="suppress non-error logs")
+    return p
+
+
+def build_parser() -> argparse.ArgumentParser:
+    common = _common()
+    p = argparse.ArgumentParser(
+        prog="aivoice",
+        description="Real-time denoise -> STT -> grammar -> TTS into a virtual microphone.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p.add_argument("--version", action="version", version=f"aivoice {__version__}")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    r = sub.add_parser("run", parents=[common], help="run the live pipeline")
+    r.add_argument("--mode", choices=["assistant", "translate", "passthrough"])
+    r.add_argument("--input-device", help="substring of the physical microphone name")
+    r.add_argument("--output-device", help="substring of the virtual sink name")
+    r.add_argument("--no-barge-in", action="store_true")
+    r.add_argument("--save-wavs", action="store_true", help="keep per-utterance WAV/text files")
+    r.add_argument("--ptt", action="store_true", help="push-to-talk instead of VAD auto-end")
+    r.add_argument("--ptt-stdin", action="store_true", help="Enter starts, Enter stops")
+    r.add_argument("--ptt-key", default=None, help="global key, e.g. space or f2 (needs pynput)")
+    r.add_argument("--ptt-socket", default=None, help="Unix socket accepting down/up/toggle")
+    r.add_argument("--auto-profile", action="store_true", help="switch profile from the active window")
+    r.add_argument("--profile", default=None, help="force a latency profile")
+    r.add_argument("--no-cue", action="store_true", help="disable the status line/toast")
+
+    ib = sub.add_parser("inbound", parents=[common], help="translate the other person's voice")
+    ib.add_argument("--input", default=None, help="monitor/source name (default: default sink monitor)")
+    ib.add_argument("--output", default=None, help="headphone sink name (default: system output)")
+    ib.add_argument("--to", default=None, help="target language (default: English)")
+    ib.add_argument("--no-translate", action="store_true", help="transcribe/echo without translation")
+
+    o = sub.add_parser("once", parents=[common], help="process a WAV file end to end")
+    o.add_argument("input")
+    o.add_argument("-o", "--output", default="out/once.wav")
+    o.add_argument("--no-vad", action="store_true", help="treat the whole file as one utterance")
+    o.add_argument("--language", default=None)
+
+    s = sub.add_parser("say", parents=[common], help="speak text into the virtual mic")
+    s.add_argument("text", nargs="+")
+    s.add_argument("-o", "--output", default=None, help="write a WAV instead of playing")
+
+    tr = sub.add_parser("transcribe", parents=[common], help="transcribe a WAV file")
+    tr.add_argument("input")
+    tr.add_argument("--language", default=None)
+
+    b = sub.add_parser("bench", parents=[common], help="measure per-stage latency")
+    b.add_argument("--audio", default=None, help="WAV to use; otherwise TTS generates one")
+    b.add_argument("--repeat", type=int, default=5)
+    b.add_argument("--json", default="logs/bench.json")
+    b.add_argument("--skip-llm", action="store_true")
+
+    st = sub.add_parser("selftest", parents=[common], help="end-to-end TTS->STT->LLM->TTS check")
+    st.add_argument("--out", default="out/selftest")
+
+    d = sub.add_parser("doctor", parents=[common], help="check environment, models and audio")
+    d.add_argument("--json", action="store_true")
+
+    sub.add_parser("devices", parents=[common], help="list audio devices")
+
+    rt = sub.add_parser("route", parents=[common], help="manage the virtual microphone")
+    rt.add_argument("action", choices=["on", "off", "status", "default-on", "default-off",
+                                       "service-install", "service-uninstall"])
+
+    pr = sub.add_parser("profile", parents=[common], help="detect the active app / latency profile")
+    pr.add_argument("--watch", action="store_true", help="keep watching the active window")
+    pr.add_argument("--apply", metavar="NAME", default=None, help="apply a profile for this process")
+    pr.add_argument("--json", action="store_true")
+
+    pk = sub.add_parser("packs", parents=[common], help="language/accent packs")
+    pk.add_argument("action", choices=["list", "install", "use", "remove", "show", "off"])
+    pk.add_argument("value", nargs="?", default=None, help="pack id, or zip/URL for install")
+    pk.add_argument("--force", action="store_true")
+
+    dl = sub.add_parser("download", parents=[common], help="download the models")
+    dl.add_argument("--only", choices=["stt", "vad", "llm", "tts"], default=None)
+    dl.add_argument("--force", action="store_true")
+    dl.add_argument("--verify", action="store_true")
+
+    sub.add_parser("config", parents=[common], help="print the effective configuration")
+    g = sub.add_parser("glossary", parents=[common], help="inspect the glossary")
+    g.add_argument("--text", default=None, help="test transcript repair on this text")
+    return p
+
+
+# --------------------------------------------------------------------------- #
+# Helpers
+# --------------------------------------------------------------------------- #
+def _cfg(args) -> Config:
+    cfg = load_config(getattr(args, "config", None), overrides=getattr(args, "set", ()) or ())
+    if getattr(args, "log_level", None):
+        cfg.runtime.log_level = args.log_level.upper()
+    setup_logging(cfg.runtime.log_level, quiet=getattr(args, "quiet", False))
+    return cfg
+
+
+def _fail(exc: AIVoiceError, code: int = 1) -> int:
+    print(f"error: {exc}", file=sys.stderr)
+    return code
+
+
+def _version(pkg: str) -> str | None:
+    try:
+        return importlib.metadata.version(pkg)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def _check(label: str, ok: bool, detail: str = "", *, warn: bool = False) -> tuple[str, str, str]:
+    status = "ok" if ok else ("warn" if warn else "fail")
+    return status, label, detail
+
+
+# --------------------------------------------------------------------------- #
+# Commands
+# --------------------------------------------------------------------------- #
+def cmd_run(args) -> int:
+    cfg = _cfg(args)
+    if args.mode:
+        cfg.runtime.mode = args.mode
+    if args.input_device:
+        cfg.audio.input_device = args.input_device
+    if args.output_device:
+        cfg.audio.output_device = args.output_device
+    if args.no_barge_in:
+        cfg.runtime.barge_in = False
+    if args.save_wavs:
+        cfg.runtime.save_wav_dir = "out/utterances"
+    if args.ptt:
+        cfg.runtime.ptt = True
+    if args.ptt_stdin:
+        cfg.runtime.ptt = True
+        cfg.runtime.ptt_stdin = True
+    if args.ptt_key:
+        cfg.runtime.ptt = True
+        cfg.runtime.ptt_key = args.ptt_key
+    if args.ptt_socket:
+        cfg.runtime.ptt = True
+        cfg.runtime.ptt_socket = args.ptt_socket
+    if args.auto_profile:
+        cfg.runtime.auto_profile = True
+    if args.profile:
+        from .autoprofile import apply_profile
+
+        apply_profile(cfg, args.profile)
+    if args.no_cue:
+        cfg.runtime.status_cue = "none"
+    cfg.validate()
+    from .pipeline import Pipeline
+
+    pipe = Pipeline(cfg)
+    try:
+        pipe.start()
+        pipe.run_forever()
+    except AIVoiceError as exc:
+        pipe.stop()
+        return _fail(exc)
+    except KeyboardInterrupt:
+        pipe.stop()
+    return 0
+
+
+def cmd_once(args) -> int:
+    cfg = _cfg(args)
+    from .pipeline import Pipeline
+
+    pipe = Pipeline(cfg)
+    try:
+        result = pipe.process_file(args.input, args.output, use_vad=not args.no_vad,
+                                   language=args.language)
+    except AIVoiceError as exc:
+        return _fail(exc)
+    print(json.dumps(result.__dict__, indent=2, ensure_ascii=False))
+    print(f"\nwrote {result.output_wav}")
+    return 0
+
+
+def cmd_say(args) -> int:
+    cfg = _cfg(args)
+    from .pipeline import Pipeline
+
+    try:
+        Pipeline(cfg).say(" ".join(args.text), output_wav=args.output)
+    except AIVoiceError as exc:
+        return _fail(exc)
+    return 0
+
+
+def cmd_inbound(args) -> int:
+    cfg = _cfg(args)
+    cfg.inbound.enabled = True
+    if args.input:
+        cfg.inbound.input_device = args.input
+    if args.output:
+        cfg.inbound.output_device = args.output
+    if args.to:
+        cfg.inbound.target_language = args.to
+    if args.no_translate:
+        cfg.inbound.translate = False
+    cfg.validate()
+    from .inbound import InboundPipeline
+
+    pipe = InboundPipeline(cfg)
+    try:
+        pipe.start()
+        pipe.run_forever()
+    except AIVoiceError as exc:
+        pipe.stop()
+        return _fail(exc)
+    except KeyboardInterrupt:
+        pipe.stop()
+    return 0
+
+
+def cmd_profile(args) -> int:
+    cfg = _cfg(args)
+    from .autoprofile import PROFILES, apply_profile, classify, detect_active_window
+
+    if args.apply:
+        applied = apply_profile(cfg, args.apply)
+        print(f"profile -> {args.apply}: {applied or 'no overrides'}")
+        return 0
+    window = detect_active_window()
+    name = classify(window)
+    if args.json:
+        print(json.dumps({
+            "window": {"app": window.app, "title": window.title} if window else None,
+            "profile": name,
+            "settings": PROFILES[name],
+            "available": sorted(PROFILES),
+        }, indent=2))
+        return 0
+    print(f"active window: {window.app if window else '(undetected)'}")
+    if window and window.title:
+        print(f"title:         {window.title}")
+    print(f"profile:       {name}")
+    for k, v in (PROFILES[name] or {}).items():
+        print(f"  {k} = {v}")
+    if args.watch:
+        from .autoprofile import ProfileWatcher
+
+        print("\nwatching (Ctrl-C to stop)...")
+        watcher = ProfileWatcher(
+            cfg, interval=cfg.runtime.profile_interval_s,
+            on_change=lambda n, w, a: print(f"-> {n} ({w or 'no window'}) {a or ''}", flush=True),
+        ).start()
+        try:
+            while True:
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            watcher.stop()
+    return 0
+
+
+def cmd_packs(args) -> int:
+    cfg = _cfg(args)
+    from .packs import activate, active_id, deactivate, install, list_packs, load, remove
+
+    root = cfg.resolve(cfg.packs.dir)
+    action = args.action
+    if action == "list":
+        packs = list_packs(root)
+        active = active_id(root)
+        if not packs:
+            print(f"no packs in {root}")
+            print("install one: aivoice packs install ./my-pack.zip")
+            return 0
+        for p in packs:
+            mark = "*" if p.id == active else " "
+            print(f"{mark} {p.id:<16} {p.version:<8} {p.name}")
+        return 0
+    if action == "install":
+        if not args.value:
+            print("error: packs install needs a .zip path or URL", file=sys.stderr)
+            return 2
+        p = install(args.value, root, force=args.force)
+        print(f"installed {p.id} ({p.name}) -> {p.root}")
+        print(f"activate it: aivoice packs use {p.id}")
+        return 0
+    if action == "use":
+        if not args.value:
+            print("error: packs use needs a pack id", file=sys.stderr)
+            return 2
+        activate(root, args.value)
+        p = load(root, args.value)
+        print(f"active pack: {p.id} ({p.name})")
+        print("applies to every new aivoice process; restart `aivoice run` if it is running")
+        return 0
+    if action == "remove":
+        if not args.value:
+            print("error: packs remove needs a pack id", file=sys.stderr)
+            return 2
+        remove(root, args.value)
+        print(f"removed {args.value}")
+        return 0
+    if action == "off":
+        deactivate(root)
+        print("no active pack")
+        return 0
+    if action == "show":
+        if not args.value:
+            print("error: packs show needs a pack id", file=sys.stderr)
+            return 2
+        p = load(root, args.value)
+        print(json.dumps({"id": p.id, "name": p.name, "version": p.version,
+                          "root": str(p.root), **p.meta}, indent=2, ensure_ascii=False))
+        return 0
+    return 2
+
+
+def cmd_transcribe(args) -> int:
+    cfg = _cfg(args)
+    from .stages.stt import Transcriber
+
+    tr = Transcriber(cfg.stt)
+    try:
+        tr.load()
+        tr.warmup()
+        out = tr.transcribe_file(args.input, sample_rate=cfg.audio.capture_rate)
+    except AIVoiceError as exc:
+        return _fail(exc)
+    print(json.dumps(out.__dict__, indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_devices(args) -> int:
+    from .audio.io import list_devices, pactl_sinks, pactl_sources
+
+    try:
+        print(list_devices())
+    except AIVoiceError as exc:
+        print(exc, file=sys.stderr)
+    sinks, sources = pactl_sinks(), pactl_sources()
+    if sinks or sources:
+        print("\npulse sinks:   " + (", ".join(sinks) or "-"))
+        print("pulse sources: " + (", ".join(sources) or "-"))
+    return 0
+
+
+def cmd_route(args) -> int:
+    script = PROJECT_ROOT / "scripts" / "virtual_mic.sh"
+    if not script.exists():
+        print(f"error: {script} not found", file=sys.stderr)
+        return 1
+    proc = subprocess.run(["bash", str(script), args.action], check=False)
+    return proc.returncode
+
+
+def cmd_download(args) -> int:
+    from .download import download_all
+
+    try:
+        download_all(only=args.only, force=args.force, verify=args.verify)
+    except AIVoiceError as exc:
+        return _fail(exc)
+    return 0
+
+
+def cmd_config(args) -> int:
+    cfg = _cfg(args)
+    print(dump_config(cfg), end="")
+    return 0
+
+
+def cmd_glossary(args) -> int:
+    cfg = _cfg(args)
+    from .text.glossary import Glossary
+
+    g = Glossary.load(cfg.resolve(cfg.llm.glossary_path))
+    print(f"glossary: {len(g)} terms, {len(g.protected_patterns)} protected patterns")
+    for term in g.terms:
+        extra = f"  (variants: {', '.join(term.variants)})" if term.variants else ""
+        print(f"  - {term.canonical}{extra}")
+    if args.text:
+        corrected, fixes = g.correct_transcript(args.text)
+        masked = g.protect(corrected)
+        print(f"\nin:        {args.text}")
+        print(f"corrected: {corrected}")
+        print(f"masked:    {masked.text}")
+        for f in fixes:
+            print(f"  fix: {f.original!r} -> {f.corrected!r} (score {f.score:.2f})")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# Doctor
+# --------------------------------------------------------------------------- #
+def _doctor_checks(cfg: Config) -> list[tuple[str, str, str]]:
+    from .audio.io import pactl_sinks, pactl_sources
+
+    rows: list[tuple[str, str, str]] = []
+    py = sys.version_info
+    rows.append(_check("python", py >= (3, 10), f"{py.major}.{py.minor}.{py.micro}"))
+    rows.append(_check("platform", True, f"{platform.system()} {platform.machine()}, {os.cpu_count()} cpus"))
+
+    pkgs = {
+        "numpy": "numpy", "sounddevice": "sounddevice", "soundfile": "soundfile",
+        "soxr": "soxr", "onnxruntime": "onnxruntime", "faster-whisper": "faster_whisper",
+        "kokoro-onnx": "kokoro_onnx", "llama-cpp-python": "llama_cpp", "PyYAML": "yaml",
+    }
+    for label, mod in pkgs.items():
+        try:
+            __import__(mod)
+            rows.append(_check(label, True, _version(label) or "installed"))
+        except Exception:  # noqa: BLE001
+            rows.append(_check(label, False, "not importable", warn=(label == "llama-cpp-python")))
+
+    from .download import verify_models
+
+    for name, ok, msg in verify_models():
+        rows.append(_check(f"model:{name}", ok, msg, warn=not ok))
+
+    if shutil.which("pactl"):
+        info = subprocess.run(["pactl", "info"], check=False, capture_output=True, text=True)
+        rows.append(_check("pulse/pw-pulse", info.returncode == 0,
+                           (info.stdout.splitlines() or ["no output"])[0] if info.returncode == 0 else "not reachable"))
+        sinks, sources = pactl_sinks(), pactl_sources()
+        rows.append(_check("AI_Virtual_Mic sink", any("AI_Virtual_Mic" in s for s in sinks),
+                           ", ".join(sinks) or "none", warn=True))
+        rows.append(_check("AI_Clean_Mic source", any("AI_Clean_Mic" in s for s in sources),
+                           ", ".join(sources) or "none", warn=True))
+    else:
+        rows.append(_check("pactl", False, "not installed", warn=True))
+
+    try:
+        import sounddevice as sd
+
+        devs = sd.query_devices()
+        ins = sum(1 for d in devs if d["max_input_channels"] > 0)
+        outs = sum(1 for d in devs if d["max_output_channels"] > 0)
+        rows.append(_check("portaudio devices", ins > 0 and outs > 0, f"{ins} input / {outs} output", warn=True))
+    except Exception as exc:  # noqa: BLE001
+        rows.append(_check("portaudio devices", False, str(exc), warn=True))
+    return rows
+
+
+def cmd_doctor(args) -> int:
+    cfg = _cfg(args)
+    rows = _doctor_checks(cfg)
+    if args.json:
+        print(json.dumps([{"status": s, "check": c, "detail": d} for s, c, d in rows], indent=2))
+    else:
+        width = max(len(c) for _, c, _ in rows)
+        for status, check, detail in rows:
+            mark = {"ok": "[ ok ]", "warn": "[warn]", "fail": "[FAIL]"}[status]
+            print(f"{mark} {check:<{width}}  {detail}")
+    fails = sum(1 for s, _, _ in rows if s == "fail")
+    warns = sum(1 for s, _, _ in rows if s == "warn")
+    print(f"\n{fails} failure(s), {warns} warning(s)")
+    if fails:
+        print("next: `aivoice download` for models, `sudo ./scripts/install_system.sh` for system libs")
+    return 1 if fails else 0
+
+
+# --------------------------------------------------------------------------- #
+# Bench
+# --------------------------------------------------------------------------- #
+def _stats_row(name: str, st: Stats, audio_s: float | None = None) -> str:
+    extra = ""
+    if audio_s and st.p50_ms > 0:
+        extra = f"  rtf={audio_s / (st.p50_ms / 1000):5.2f}x"
+    return f"{name:<14} {st.count:>4}  {st.p50_ms:>8.1f}  {st.p95_ms:>8.1f}  {st.max_ms:>8.1f}{extra}"
+
+
+def cmd_bench(args) -> int:
+    cfg = _cfg(args)
+    from .audio.io import read_wav, write_wav
+    from .audio.resample import resample
+    from .stages.denoise import build_denoiser
+    from .stages.llm import Rewriter
+    from .stages.stt import Transcriber
+    from .stages.tts import Synthesizer
+    from .text.chunker import SentenceChunker
+    from .text.guard import decide
+
+    print("loading stages...")
+    tts = Synthesizer(cfg.tts)
+    tts.load()
+    stt = Transcriber(cfg.stt)
+    stt.load()
+    den = build_denoiser(cfg.denoise)
+    rewriter = Rewriter(cfg.llm) if not args.skip_llm and cfg.llm.enabled else None
+    if rewriter is not None:
+        rewriter.load()
+
+    if args.audio:
+        audio16, _ = read_wav(args.audio, target_rate=16000)
+        speech = "This is a benchmark of the full voice pipeline."
+    else:
+        speech = (
+            "Hi, this is a latency benchmark for the voice pipeline. "
+            "It checks denoising, speech recognition, grammar correction, and speech synthesis."
+        )
+        y, sr = tts.synthesize(speech)
+        audio16 = resample(y, sr, 16000)
+        write_wav("out/bench_input.wav", audio16, 16000)
+        print(f"generated out/bench_input.wav with {cfg.tts.backend}")
+
+    rng = __import__("numpy").random.default_rng(7)
+    noisy = (audio16 + rng.normal(0, 0.015, audio16.shape)).astype("float32")
+
+    results: dict[str, Stats] = {}
+    results["denoise"] = benchmark(lambda: den.process(noisy, 16000), warmup=1, repeat=args.repeat)
+    results["stt"] = benchmark(lambda: stt.transcribe(audio16), warmup=1, repeat=args.repeat)
+    results["tts"] = benchmark(
+        lambda: tts.synthesize("The quarterly review is scheduled for Tuesday at four thirty."),
+        warmup=1, repeat=args.repeat,
+    )
+    if rewriter is not None:
+        results["llm"] = benchmark(
+            lambda: rewriter.rewrite("i has went to the market yesterday and the price is 4500 rupees"),
+            warmup=1, repeat=max(2, min(3, args.repeat)),
+        )
+    # Pure-CPU micro benchmarks.
+    t0 = time.perf_counter()
+    for _ in range(2000):
+        decide("i has went to the market yesterday")
+    results["guard"] = Stats(2000, (time.perf_counter() - t0) * 1000 / 2000, 0, 0, 0, 0, 0)
+    results["guard"].p50_ms = results["guard"].p95_ms = results["guard"].mean_ms
+    t0 = time.perf_counter()
+    ch = SentenceChunker()
+    for _ in range(500):
+        ch.feed("The quick brown fox, jumps over the lazy dog; and then it runs away. ")
+    results["chunker"] = Stats(500, (time.perf_counter() - t0) * 1000 / 500, 0, 0, 0, 0, 0)
+    results["chunker"].p50_ms = results["chunker"].p95_ms = results["chunker"].mean_ms
+
+    print(f"\naudio: {len(audio16) / 16000:.2f} s @ 16 kHz\n")
+    print(f"{'stage':<14} {'n':>4}  {'p50 ms':>8}  {'p95 ms':>8}  {'max ms':>8}")
+    for name, st in results.items():
+        print(_stats_row(name, st, len(audio16) / 16000 if name in ("denoise", "stt") else None))
+
+    stage_totals = {k: v.p95_ms for k, v in results.items() if k in ("denoise", "stt", "llm", "tts")}
+    bottleneck = max(stage_totals, key=stage_totals.get) if stage_totals else "none"
+    print(f"\nbottleneck (p95): {bottleneck}")
+    print("note: end-to-end perceived latency is lower than the sum because TTS starts on the first clause.")
+
+    payload = {
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "audio_s": len(audio16) / 16000,
+        "bottleneck": bottleneck,
+        "stages": {
+            k: {"count": v.count, "p50_ms": round(v.p50_ms, 2), "p95_ms": round(v.p95_ms, 2),
+                "max_ms": round(v.max_ms, 2)}
+            for k, v in results.items()
+        },
+    }
+    path = Path(args.json)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print(f"wrote {path}")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# Selftest
+# --------------------------------------------------------------------------- #
+def _token_overlap(expected: str, got: str) -> float:
+    norm = lambda s: re.findall(r"[a-z0-9']+", s.lower())
+    a, b = norm(expected), norm(got)
+    if not a:
+        return 1.0
+    hit = sum(1 for w in a if w in b)
+    return hit / len(a)
+
+
+def cmd_selftest(args) -> int:
+    cfg = _cfg(args)
+    from .audio.io import write_wav
+    from .audio.resample import resample
+    from .pipeline import Pipeline
+    from .stages.llm import Rewriter
+    from .stages.stt import Transcriber
+    from .stages.tts import Synthesizer
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    expected = "The quarterly review is scheduled for Tuesday at four thirty."
+    checks: list[tuple[str, bool, str]] = []
+    timings: dict[str, float] = {}
+
+    try:
+        tts = Synthesizer(cfg.tts)
+        tts.load()
+        t0 = time.perf_counter()
+        y, sr = tts.synthesize(expected)
+        timings["tts_ms"] = (time.perf_counter() - t0) * 1000
+        write_wav(out / "tts.wav", y, sr)
+        checks.append(("tts synthesis", y.size > sr * 0.5, f"{len(y) / sr:.2f}s @ {sr}Hz"))
+    except AIVoiceError as exc:
+        checks.append(("tts synthesis", False, str(exc)))
+        return _report(checks, timings)
+
+    try:
+        stt = Transcriber(cfg.stt)
+        stt.load()
+        stt.warmup()
+        t0 = time.perf_counter()
+        tr = stt.transcribe(resample(y, sr, 16000), 16000)
+        timings["stt_ms"] = (time.perf_counter() - t0) * 1000
+        overlap = _token_overlap(expected, tr.text)
+        checks.append(("stt round trip", overlap >= 0.6, f"{overlap:.0%} words matched: {tr.text!r}"))
+    except AIVoiceError as exc:
+        checks.append(("stt round trip", False, str(exc)))
+
+    if cfg.llm.enabled:
+        try:
+            rw = Rewriter(cfg.llm)
+            rw.load()
+            rw.warmup()
+            t0 = time.perf_counter()
+            fixed = rw.rewrite("i has went to the market yesterday and the price is 4500 rupees")
+            timings["llm_ms"] = (time.perf_counter() - t0) * 1000
+            checks.append(("llm rewrite", bool(fixed) and fixed[0].isupper(),
+                           f"{fixed!r} ({timings['llm_ms']:.0f} ms)"))
+        except AIVoiceError as exc:
+            checks.append(("llm rewrite", False, str(exc)))
+
+    try:
+        pipe = Pipeline(cfg)
+        t0 = time.perf_counter()
+        res = pipe.process_file(out / "tts.wav", out / "roundtrip.wav", use_vad=True)
+        timings["roundtrip_ms"] = (time.perf_counter() - t0) * 1000
+        ok = Path(res.output_wav).exists() and Path(res.output_wav).stat().st_size > 1000
+        checks.append(("full file round trip", ok, f"{res.action}/{res.reason}, out={res.output_text!r}"))
+    except AIVoiceError as exc:
+        checks.append(("full file round trip", False, str(exc)))
+
+    return _report(checks, timings)
+
+
+def _report(checks: list[tuple[str, bool, str]], timings: dict[str, float]) -> int:
+    width = max((len(c) for c, _, _ in checks), default=10)
+    print()
+    for name, ok, detail in checks:
+        print(f"{'[ ok ]' if ok else '[FAIL]'} {name:<{width}}  {detail}")
+    if timings:
+        print("\ntimings: " + ", ".join(f"{k}={v:.0f}" for k, v in timings.items()))
+    failed = sum(1 for _, ok, _ in checks if not ok)
+    print(f"\n{'SELFTEST PASSED' if failed == 0 else f'SELFTEST FAILED ({failed})'}")
+    return 0 if failed == 0 else 1
+
+
+# --------------------------------------------------------------------------- #
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    handlers = {
+        "run": cmd_run, "once": cmd_once, "say": cmd_say, "transcribe": cmd_transcribe,
+        "inbound": cmd_inbound, "bench": cmd_bench, "selftest": cmd_selftest,
+        "doctor": cmd_doctor, "devices": cmd_devices, "route": cmd_route,
+        "profile": cmd_profile, "packs": cmd_packs, "download": cmd_download,
+        "config": cmd_config, "glossary": cmd_glossary,
+    }
+    try:
+        return handlers[args.cmd](args)
+    except AIVoiceError as exc:
+        return _fail(exc)
+    except KeyboardInterrupt:
+        print("\ninterrupted", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

@@ -1,0 +1,255 @@
+"""Resumable, checksum-verified model downloader.
+
+Total footprint (real numbers, not marketing): ~1.31 GB
+    Gemma 3 1B Q4_K_M      806 MB
+    Kokoro fp32 + voices   354 MB  (fallback voice)
+    Piper voice + config    63 MB  (default, ~10x faster on CPU)
+    Whisper tiny            78 MB
+    Silero VAD int8        0.6 MB
+
+Every file lands atomically (`.part` -> rename) and is verified by size and,
+where the publisher provides one, SHA-256.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+
+from .config import PROJECT_ROOT
+from .errors import ModelMissingError
+
+MODELS_DIR = PROJECT_ROOT / "models"
+MANIFEST = MODELS_DIR / "manifest.json"
+_HF = "https://huggingface.co"
+_KOKORO = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1"
+_CHUNK = 1 << 20
+
+
+@dataclass(frozen=True)
+class Artifact:
+    group: str
+    name: str
+    url: str
+    dest: str
+    size: int
+    sha256: str | None = None
+
+
+ARTIFACTS: tuple[Artifact, ...] = (
+    # ---- STT: Systran/faster-whisper-tiny (CTranslate2 INT8) ----
+    Artifact("stt", "whisper config", f"{_HF}/Systran/faster-whisper-tiny/resolve/main/config.json",
+             "faster-whisper-tiny/config.json", 2249),
+    Artifact("stt", "whisper weights", f"{_HF}/Systran/faster-whisper-tiny/resolve/main/model.bin",
+             "faster-whisper-tiny/model.bin", 75538270,
+             "dcb76c6586fc06cbdac6dd21f14cfd129cc4cdd9dce19bf4ffa62e59cbe6e6d1"),
+    Artifact("stt", "whisper tokenizer", f"{_HF}/Systran/faster-whisper-tiny/resolve/main/tokenizer.json",
+             "faster-whisper-tiny/tokenizer.json", 2203239),
+    Artifact("stt", "whisper vocab", f"{_HF}/Systran/faster-whisper-tiny/resolve/main/vocabulary.txt",
+             "faster-whisper-tiny/vocabulary.txt", 459861),
+    # ---- VAD: Silero v5 ONNX (uint8) ----
+    Artifact("vad", "silero vad", f"{_HF}/onnx-community/silero-vad/resolve/main/onnx/model_uint8.onnx",
+             "silero_vad_int8.onnx", 639335,
+             "982c96dc518784fb9d19bc7f56cc8252473b020e4f2099f32049e4ad0b3b43e7"),
+    # ---- LLM: Gemma 3 1B Instruct Q4_K_M ----
+    Artifact("llm", "gemma 3 1b", f"{_HF}/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q4_K_M.gguf",
+             "google_gemma-3-1b-it-Q4_K_M.gguf", 806058496,
+             "12bf0fff8815d5f73a3c9b586bd8fee8e7b248c935de70dec367679873d0f29d"),
+    # ---- TTS: Kokoro-82M fp32 + voice styles ----
+    # fp32 is deliberately the default: on CPUs without VNNI the int8 graph's
+    # ConvInteger kernels are ~2x SLOWER than fp32 (measured), and fp32 sounds
+    # better. Point tts.model_path at the int8 file if your CPU prefers it.
+    Artifact("tts", "kokoro fp32", f"{_KOKORO}/kokoro-v1.0.onnx",
+             "kokoro-v1.0.onnx", 325505369,
+             "beb0d1848dee9a49da392cc3df26958d46cfa35d321edf434f52949153f0df3a"),
+    Artifact("tts", "kokoro voices", f"{_KOKORO}/voices-v1.0.bin",
+             "voices-v1.0.bin", 28214398,
+             "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"),
+    # ---- TTS: Piper medium voice (default; RTF ~0.1 on CPU) ----
+    Artifact("tts", "piper voice", f"{_HF}/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
+             "piper/en_US-lessac-medium.onnx", 63201294,
+             "5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f"),
+    Artifact("tts", "piper config", f"{_HF}/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json",
+             "piper/en_US-lessac-medium.onnx.json", 4885,
+             "efe19c417bed055f2d69908248c6ba650fa135bc868b0e6abb3da181dab690a0"),
+)
+
+
+def _human(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.1f} {unit}" if unit != "B" else f"{int(n)} B"
+        n /= 1024
+    return f"{n:.1f} GB"
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for block in iter(lambda: fh.read(_CHUNK), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _load_manifest() -> dict:
+    if MANIFEST.exists():
+        try:
+            return json.loads(MANIFEST.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+    return {}
+
+
+def _save_manifest(data: dict) -> None:
+    MANIFEST.parent.mkdir(parents=True, exist_ok=True)
+    tmp = MANIFEST.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, MANIFEST)
+
+
+def _progress(done: int, total: int, label: str, last: list[float]) -> None:
+    now = time.monotonic()
+    if now - last[0] < 0.5 and done < total:
+        return
+    last[0] = now
+    pct = 100.0 * done / total if total else 0.0
+    bar_len = 28
+    filled = int(bar_len * pct / 100)
+    bar = "#" * filled + "-" * (bar_len - filled)
+    print(f"\r  {label:<16} [{bar}] {pct:5.1f}%  {_human(done)}/{_human(total)}", end="", flush=True)
+
+
+def download_one(art: Artifact, *, force: bool = False, verify: bool = False) -> bool:
+    """Returns True if a download happened, False if already present."""
+    dest = MODELS_DIR / art.dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists() and not force:
+        if dest.stat().st_size == art.size:
+            if verify and art.sha256:
+                if _sha256(dest) != art.sha256:
+                    print(f"  checksum mismatch for {art.dest}; re-downloading")
+                else:
+                    print(f"  [ok] {art.name} ({_human(art.size)})")
+                    return False
+            else:
+                print(f"  [ok] {art.name} ({_human(art.size)})")
+                return False
+        else:
+            print(f"  size mismatch for {art.dest}; re-downloading")
+
+    part = dest.with_suffix(dest.suffix + ".part")
+    if part.exists() and part.stat().st_size >= art.size:
+        part.unlink()  # corrupt/oversized partial: start clean
+    if force and part.exists():
+        part.unlink()
+    for attempt in range(1, 4):
+        pos = part.stat().st_size if part.exists() else 0
+        headers = {"User-Agent": "aivoice/1.0"}
+        if os.environ.get("HF_TOKEN"):
+            headers["Authorization"] = f"Bearer {os.environ['HF_TOKEN']}"
+        if pos:
+            headers["Range"] = f"bytes={pos}-"
+        req = urllib.request.Request(art.url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                if pos and resp.status == 200:
+                    pos = 0  # server ignored Range
+                mode = "ab" if pos else "wb"
+                total = art.size
+                done = pos
+                last = [0.0]
+                with part.open(mode) as fh:
+                    while True:
+                        block = resp.read(_CHUNK)
+                        if not block:
+                            break
+                        fh.write(block)
+                        done += len(block)
+                        _progress(done, total, art.name, last)
+                print()
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            print(f"\n  attempt {attempt}/3 failed for {art.name}: {exc}")
+            if attempt == 3:
+                raise ModelMissingError(
+                    f"could not download {art.name}",
+                    hint=f"check network access to {art.url}",
+                ) from exc
+            time.sleep(2 * attempt)
+            continue
+        if part.stat().st_size == art.size:
+            if art.sha256:
+                got = _sha256(part)
+                if got != art.sha256:
+                    part.unlink()
+                    raise ModelMissingError(
+                        f"checksum mismatch for {art.name}",
+                        hint=f"expected {art.sha256[:16]}..., got {got[:16]}...",
+                    )
+            os.replace(part, dest)
+            return True
+        part.unlink(missing_ok=True)
+        print(f"  incomplete {art.name} ({part.stat().st_size if part.exists() else 0}/{art.size}); retrying")
+    raise ModelMissingError(f"failed to download {art.name}")
+
+
+def download_all(
+    *, only: str | None = None, force: bool = False, verify: bool = False
+) -> dict:
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    selected = [a for a in ARTIFACTS if only is None or a.group == only]
+    if not selected:
+        raise ModelMissingError(f"unknown group {only!r}", hint="choose stt|vad|llm|tts")
+    total = sum(a.size for a in selected)
+    print(f"models -> {MODELS_DIR}  ({len(selected)} files, {_human(total)})")
+    manifest = _load_manifest()
+    started = time.time()
+    for art in selected:
+        print(f"[{art.group}] {art.name}  {_human(art.size)}")
+        download_one(art, force=force, verify=verify)
+        manifest[art.dest] = {
+            "sha256": art.sha256,
+            "size": art.size,
+            "url": art.url,
+            "downloaded_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        }
+        _save_manifest(manifest)
+    print(f"done in {time.time() - started:.1f}s")
+    return manifest
+
+
+def verify_models() -> list[tuple[str, bool, str]]:
+    """Return (file, ok, message) for doctor/selftest."""
+    out: list[tuple[str, bool, str]] = []
+    for art in ARTIFACTS:
+        dest = MODELS_DIR / art.dest
+        if not dest.exists():
+            out.append((art.dest, False, "missing"))
+            continue
+        size = dest.stat().st_size
+        if size != art.size:
+            out.append((art.dest, False, f"size {size} != {art.size}"))
+            continue
+        if art.sha256:
+            got = _sha256(dest)
+            out.append((art.dest, got == art.sha256, "sha256 ok" if got == art.sha256 else "sha256 mismatch"))
+        else:
+            out.append((art.dest, True, "size ok"))
+    return out
+
+
+def models_present() -> bool:
+    return all((MODELS_DIR / a.dest).exists() for a in ARTIFACTS)
+
+
+def disk_free_gb() -> float:
+    return shutil.disk_usage(MODELS_DIR if MODELS_DIR.exists() else PROJECT_ROOT).free / 1e9
+
+
+__all__ = ["ARTIFACTS", "MODELS_DIR", "download_all", "download_one", "models_present", "verify_models"]

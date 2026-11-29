@@ -1,0 +1,128 @@
+"""Audio primitives: resampling, VAD segmentation, denoise, playback sink."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from aivoice.audio.io import WavPlayer, read_wav
+from aivoice.audio.resample import StreamResampler, resample
+from aivoice.audio.vad import EnergyVad, segment_array
+from aivoice.config import VadConfig
+from aivoice.stages.denoise import apply_agc, dc_block_highpass, spectral_gate
+from aivoice.stages.tts import postprocess_audio
+
+
+def test_resample_length():
+    x = np.zeros(16000, dtype=np.float32)
+    y = resample(x, 16000, 48000)
+    assert abs(len(y) - 48000) <= 2
+    assert resample(x, 16000, 16000) is not None
+    assert len(resample(x, 16000, 16000)) == 16000
+
+
+def test_stream_resampler_is_continuous():
+    r = StreamResampler(48000, 16000)
+    blocks = [np.ones(512, dtype=np.float32) for _ in range(10)]
+    out = np.concatenate([r.process(b) for b in blocks] + [r.flush()])
+    assert 1600 <= len(out) <= 1800
+    assert np.all(np.isfinite(out))
+
+
+def test_highpass_removes_dc():
+    sr = 16000
+    x = (0.5 + 0.1 * np.sin(2 * np.pi * 440 * np.arange(sr) / sr)).astype(np.float32)
+    y = dc_block_highpass(x, sr, 80.0)
+    assert abs(float(np.mean(y))) < 0.02
+
+
+def test_agc_boosts_quiet_signal():
+    x = (0.001 * np.sin(np.linspace(0, 100, 8000))).astype(np.float32)
+    y = apply_agc(x, -20.0, 18.0)
+    assert np.sqrt(np.mean(y**2)) > np.sqrt(np.mean(x**2))
+
+
+def test_spectral_gate_shape_and_noise_reduction():
+    sr = 16000
+    rng = np.random.default_rng(3)
+    noise = rng.normal(0, 0.02, sr * 2).astype(np.float32)
+    tone = 0.2 * np.sin(2 * np.pi * 220 * np.arange(sr) / sr).astype(np.float32)
+    x = noise.copy()
+    x[sr:] += tone
+    y = spectral_gate(x, sr, strength=0.9)
+    assert y.shape == x.shape
+    assert np.all(np.isfinite(y))
+    before = float(np.sqrt(np.mean(x[: sr // 2] ** 2)))
+    after = float(np.sqrt(np.mean(y[: sr // 2] ** 2)))
+    assert after < before * 0.7, (before, after)
+
+
+def test_energy_vad_segments_speech():
+    sr = 16000
+    t = np.arange(sr) / sr
+    speech = (0.2 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+    audio = np.concatenate([
+        np.zeros(int(0.5 * sr), np.float32),
+        speech,
+        np.zeros(int(0.8 * sr), np.float32),
+    ])
+    cfg = VadConfig(backend="energy", min_silence_ms=400, min_speech_ms=150,
+                    pre_roll_ms=100, max_utterance_s=10)
+    segs = segment_array(audio, sr, cfg)
+    assert len(segs) == 1
+    assert 0.7 <= segs[0].duration_s <= 1.6
+
+
+def test_energy_vad_ignores_pure_silence():
+    cfg = VadConfig(backend="energy", min_silence_ms=300, min_speech_ms=100)
+    segs = segment_array(np.zeros(16000, dtype=np.float32), 16000, cfg)
+    assert segs == []
+
+
+def test_short_tail_frame_is_padded():
+    """Regression: a file whose length is not a multiple of 512 used to crash
+    Silero with a reflect-pad error on the final short frame."""
+    sr = 16000
+    cfg = VadConfig(backend="energy", min_silence_ms=300, min_speech_ms=100)
+    audio = np.zeros(sr + 123, dtype=np.float32)
+    assert segment_array(audio, sr, cfg) == []
+
+
+def test_silero_accepts_short_frame():
+    import pytest
+
+    from aivoice.config import PROJECT_ROOT
+
+    model = PROJECT_ROOT / "models" / "silero_vad_int8.onnx"
+    if not model.exists():
+        pytest.skip("silero model not downloaded")
+    from aivoice.audio.vad import SileroVad
+
+    vad = SileroVad(model, 16000)
+    assert 0.0 <= vad.prob(np.zeros(32, dtype=np.float32)) <= 1.0
+    assert 0.0 <= vad.prob(np.zeros(512, dtype=np.float32)) <= 1.0
+
+
+def test_energy_vad_probability_range():
+    v = EnergyVad(16000)
+    p = v.prob(np.zeros(512, dtype=np.float32))
+    assert 0.0 <= p <= 1.0
+
+
+def test_postprocess_peak_and_fade():
+    sr = 24000
+    x = np.ones(sr, dtype=np.float32) * 0.2
+    y = postprocess_audio(x, sr)
+    assert abs(float(np.max(np.abs(y))) - 0.95) < 1e-3
+    assert abs(float(y[0])) < 0.01  # fade-in
+
+
+def test_wav_player_roundtrip(tmp_path):
+    path = tmp_path / "out.wav"
+    sr = 24000
+    tone = (0.1 * np.sin(2 * np.pi * 440 * np.arange(sr) / sr)).astype(np.float32)
+    p = WavPlayer(path, sr).start(sr)
+    p.play(tone, sr)
+    p.close()
+    data, got_sr = read_wav(path)
+    assert got_sr == sr
+    assert abs(len(data) - sr) <= 2

@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aivoice"
+version = "1.0.0"
+description = "Real-time CPU voice pipeline: denoise -> STT -> grammar/translate -> TTS into a virtual microphone"
+requires-python = ">=3.10,<3.14"
+license = "MIT"
+dependencies = [
+  "numpy>=2.0,<3",
+  "sounddevice>=0.5.1",
+  "soundfile>=0.12.1",
+  "soxr>=0.5.0",
+  "onnxruntime>=1.20,<2",
+  "faster-whisper>=1.1,<2",
+  "piper-tts>=1.2,<2",
+  "kokoro-onnx>=0.4.9,<0.7",
+  "huggingface-hub>=0.27",
+  "PyYAML>=6.0",
+  "tqdm>=4.66",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-cov>=5.0", "ruff>=0.6"]
+llm = ["llama-cpp-python>=0.3.38"]
+
+[project.scripts]
+aivoice = "aivoice.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["aivoice*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"

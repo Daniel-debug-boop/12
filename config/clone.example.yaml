@@ -1,0 +1,39 @@
+# Zero-shot voice cloning via the `command` TTS backend.
+#
+#   aivoice run --config config/clone.example.yaml
+#
+# The OpenVoice V2 converter runs in a subprocess because it needs torch, which
+# AIVoice deliberately keeps out of the core install. The reference speaker's
+# embedding is extracted once and reused from `embedding_cache` on every clause,
+# so only the tone-colour conversion runs per turn.
+#
+# One-time setup (see examples/cloner_openvoice2.py for details):
+#   pip install -v git+https://github.com/myshell-ai/OpenVoice
+#   # download tone_color_converter_v2.pth + its hparams JSON
+#   # record ~10 s of yourself as voices/reference.wav
+#
+# Paths below are examples; point repo/config/ckpt at your checkout.
+
+tts:
+  backend: command
+  voice_ref: voices/reference.wav
+  embedding_cache: voices/openvoice/se.pt   # cached target speaker embedding
+  lang: en-us
+  command:
+    - examples/cloner_openvoice2.py
+    - --text
+    - "{text}"
+    - --out
+    - "{out}"
+    - --ref
+    - "{ref}"
+    - --cache
+    - "{cache}"
+    - --repo
+    - /opt/OpenVoice
+    - --config
+    - /opt/OpenVoice/config/openvoice_v2/openvoice_v2_config.json
+    - --ckpt
+    - /opt/checkpoints/tone_color_converter_v2.pth
+    - --tau
+    - "0.3"                                 # 0.3 subtle, 0.6 strong

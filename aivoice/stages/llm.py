@@ -1,0 +1,193 @@
+"""Stage 3 - grammar/translation with Gemma 3 1B (llama.cpp, Q4_K_M, CPU).
+
+Streaming-first: `stream()` yields token deltas so the pipeline can hand the
+first clause to TTS before generation finishes. Every call is bounded by
+`max_tokens` and a wall-clock timeout, and accepts a `should_stop` callback so a
+barge-in aborts generation within one token.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+from ..config import PROJECT_ROOT, LlmConfig
+from ..errors import ModelMissingError, StageError
+
+log = logging.getLogger(__name__)
+
+_FEWSHOT = ""  # kept for backwards compatibility with older configs
+
+
+def clean_llm_text(text: str) -> str:
+    """Strip chat scaffolding, labels, markdown and stray quotes."""
+    t = (text or "").strip()
+    t = re.split(r"<start_of_turn>|<end_of_turn>", t)[0]
+    t = re.sub(r"^\s*(?:rewritten|output|translation|answer|result)\s*[:\-]\s*", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"^\s*(?:sure|certainly|of course|here(?:'s| is)[^:]*:)\s*[,!.]?\s*", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"[*_`#>]+", "", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    if len(t) >= 2 and t[0] in "\"'“”" and t[-1] in "\"'“”":
+        t = t[1:-1].strip()
+    return t
+
+
+def _trim_runaway(output: str, source: str) -> str:
+    """If a small model starts explaining, keep only the first sentence."""
+    if not output:
+        return output
+    if len(output) > max(160, 4 * len(source)):
+        m = re.match(r"(.+?[.!?])(?:\s|$)", output)
+        if m:
+            return m.group(1).strip()
+    return output
+
+
+class Rewriter:
+    def __init__(self, cfg: LlmConfig) -> None:
+        self.cfg = cfg
+        self._llm = None
+        self._manual_template = False
+
+    # ------------------------------------------------------------------ #
+    @property
+    def model_path(self) -> Path:
+        p = Path(self.cfg.model_path)
+        return p if p.is_absolute() else PROJECT_ROOT / p
+
+    def load(self) -> None:
+        if self._llm is not None:
+            return
+        if not self.model_path.exists():
+            raise ModelMissingError(
+                f"LLM not found: {self.model_path}",
+                hint="run `aivoice download` or set llm.model_path",
+            )
+        try:
+            from llama_cpp import Llama
+        except ImportError as exc:
+            raise StageError(
+                "llama-cpp-python is not installed",
+                hint="pip install 'llama-cpp-python==0.3.38' (CPU wheel/source build)",
+            ) from exc
+        threads = self.cfg.n_threads or max(1, min(8, os.cpu_count() or 4))
+        t0 = time.perf_counter()
+        self._llm = Llama(
+            model_path=str(self.model_path),
+            n_ctx=max(512, self.cfg.n_ctx),
+            n_batch=max(32, self.cfg.n_batch),
+            n_threads=threads,
+            n_threads_batch=threads,
+            verbose=False,
+            use_mmap=True,
+            use_mlock=False,
+        )
+        log.info(
+            "LLM loaded: %s (%d threads) in %.0f ms",
+            self.model_path.name,
+            threads,
+            (time.perf_counter() - t0) * 1000,
+        )
+
+    def warmup(self) -> None:
+        if not self.cfg.enabled:
+            return
+        self.load()
+        list(self.stream("hello", max_tokens=4))
+
+    # ------------------------------------------------------------------ #
+    def _messages(self, text: str, mode: str, target_language: str | None) -> list[dict]:
+        if mode == "translate":
+            lang = target_language or self.cfg.target_language
+            system = self.cfg.translate_system_prompt.format(target_language=lang)
+        else:
+            system = self.cfg.system_prompt
+        return [
+            {"role": "system", "content": system},
+            {"role": "user", "content": text},
+        ]
+
+    def _gemma_prompt(self, messages: list[dict]) -> str:
+        system = next((m["content"] for m in messages if m["role"] == "system"), "")
+        user = next((m["content"] for m in messages if m["role"] == "user"), "")
+        return (
+            f"<start_of_turn>user\n{system}\n\n{user}<end_of_turn>\n"
+            "<start_of_turn>model\n"
+        )
+
+    def stream(
+        self,
+        text: str,
+        *,
+        mode: str = "rewrite",
+        target_language: str | None = None,
+        max_tokens: int | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> Iterator[str]:
+        """Yield cleaned token deltas. Caller joins them into the final string."""
+        if not text.strip():
+            return
+        self.load()
+        assert self._llm is not None
+        messages = self._messages(text, mode, target_language)
+        budget = int(max_tokens or self.cfg.max_tokens)
+        deadline = time.monotonic() + float(self.cfg.timeout_s)
+        params = {
+            "max_tokens": budget,
+            "temperature": float(self.cfg.temperature),
+            "top_p": float(self.cfg.top_p),
+            "repeat_penalty": float(self.cfg.repeat_penalty),
+            "stop": ["<end_of_turn>", "<start_of_turn>", "\n\n"],
+            "stream": True,
+        }
+        iterator = None
+        if not self._manual_template:
+            try:
+                iterator = self._llm.create_chat_completion(messages=messages, **params)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("chat template failed (%s); falling back to manual Gemma prompt", exc)
+                self._manual_template = True
+        if iterator is None:
+            iterator = self._llm.create_completion(prompt=self._gemma_prompt(messages), **params)
+
+        produced = 0
+        try:
+            for chunk in iterator:
+                if should_stop is not None and should_stop():
+                    log.debug("LLM generation cancelled")
+                    break
+                if time.monotonic() > deadline:
+                    log.warning("LLM timed out after %.1fs; using partial output", self.cfg.timeout_s)
+                    break
+                choice = (chunk.get("choices") or [{}])[0]
+                delta = choice.get("delta") or {}
+                piece = delta.get("content") or choice.get("text") or ""
+                if piece:
+                    produced += 1
+                    yield piece
+                if choice.get("finish_reason"):
+                    break
+        except Exception as exc:
+            raise StageError(f"LLM generation failed: {exc}") from exc
+        log.debug("LLM produced %d token chunks", produced)
+
+    def rewrite(
+        self,
+        text: str,
+        *,
+        mode: str = "rewrite",
+        target_language: str | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> str:
+        t0 = time.perf_counter()
+        raw = "".join(self.stream(text, mode=mode, target_language=target_language, should_stop=should_stop))
+        out = _trim_runaway(clean_llm_text(raw), text)
+        log.debug("LLM rewrite %.0f ms: %r -> %r", (time.perf_counter() - t0) * 1000, text[:60], out[:60])
+        return out
+
+
+__all__ = ["Rewriter", "clean_llm_text"]

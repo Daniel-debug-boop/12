@@ -1,0 +1,101 @@
+# AIVoice default configuration.
+# Every key can be overridden with AIVOICE__SECTION__KEY=value or --set section.key=value.
+# Paths are relative to the repository root unless absolute.
+
+audio:
+  input_device: null          # null = system default; or a substring, e.g. "USB" / "MacBook"
+  output_device: AI_Virtual_Mic
+  capture_rate: 16000         # models are trained at 16 kHz
+  block_ms: 32                # 512 samples @ 16 kHz; required by Silero VAD
+  channels: 1
+  queue_seconds: 8.0
+  output_volume: 1.0
+  allow_default_output_fallback: true   # if the virtual sink is missing, use speakers
+
+vad:
+  backend: silero             # silero | energy | none
+  threshold: 0.5
+  hysteresis: 0.15
+  min_speech_ms: 250
+  min_silence_ms: 350         # lower = snappier, higher = fewer cut-offs
+  pre_roll_ms: 300            # keeps the first phoneme when speech starts
+  max_utterance_s: 20.0
+  model_path: models/silero_vad_int8.onnx
+
+denoise:
+  backend: spectral           # spectral | none | rnnoise | deepfilter
+  strength: 0.75              # 0..1; 0.9 is aggressive, 0.6 is gentle
+  highpass_hz: 80.0
+  agc: true
+  target_rms_db: -20.0
+  max_gain_db: 18.0
+  deepfilter_cmd: deepFilter
+
+stt:
+  model: models/faster-whisper-tiny
+  device: cpu
+  compute_type: int8
+  beam_size: 1                # greedy = fastest; 5 = slightly better
+  language: null              # null = auto (en, ur, hi all supported by tiny)
+  cpu_threads: 0              # 0 = all logical cores
+  condition_on_previous_text: false
+  no_speech_threshold: 0.6
+  initial_prompt: null        # glossary terms are injected automatically
+
+llm:
+  enabled: true
+  model_path: models/google_gemma-3-1b-it-Q4_K_M.gguf
+  n_ctx: 512                  # tight context: enough for prompt + 32-token reply
+  n_batch: 64
+  n_threads: 2                # 2 cores: more threads only slows Gemma down
+  max_tokens: 32
+  temperature: 0.0
+  top_p: 0.9
+  repeat_penalty: 1.05
+  timeout_s: 10.0
+  target_language: English
+  glossary_path: config/glossary.json
+  fast_skip:
+    enabled: true
+    min_words_for_llm: 3
+    skip_if_grammatical: true
+    drop_fillers: true
+
+tts:
+  enabled: true
+  backend: piper              # piper | kokoro | espeak | command | none
+  # Piper: ~10x faster than Kokoro on CPU. Kokoro is the fallback if missing.
+  piper_model_path: models/piper/en_US-lessac-medium.onnx
+  piper_config_path: models/piper/en_US-lessac-medium.onnx.json
+  piper_noise_scale: 0.667    # synthesis randomness
+  piper_noise_w_scale: 0.8    # phoneme-timing variation; raise for less flat speech
+  model_path: models/kokoro-v1.0.onnx
+  voices_path: models/voices-v1.0.bin
+  n_threads: 1                # ONNX intra-op threads for Kokoro
+  voice: af_heart             # af_heart, af_bella, am_michael, bf_emma, ...
+  lang: en-us
+  speed: 1.0
+  sample_rate: 24000
+  max_chars: 240
+  first_chunk_min_chars: 12   # speak the first clause early
+
+inbound:
+  enabled: false              # `aivoice inbound` turns this on
+  input_device: null          # null = monitor of the default sink (pactl)
+  output_device: null         # null = system default output (use headphones!)
+  translate: true
+  target_language: English
+  stt_language: null
+  denoise: false              # speed over polish
+  min_silence_ms: 300
+  max_chars: 140
+  volume: 1.0
+
+runtime:
+  mode: assistant             # assistant | translate | passthrough
+  barge_in: true
+  log_level: INFO
+  metrics_jsonl: logs/metrics.jsonl
+  save_wav_dir: null
+  save_processed_audio: false
+  print_transcript: true

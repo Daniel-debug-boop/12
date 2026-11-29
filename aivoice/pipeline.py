@@ -1,0 +1,670 @@
+"""Pipeline orchestration.
+
+Live path (assistant / translate):
+
+    mic -> fixed 512-sample frames -> VAD -> utterance
+        -> denoise -> STT -> glossary repair -> fast-skip guard
+        -> (LLM stream -> clause chunker) -> TTS -> virtual mic
+
+Each stage runs on its own thread with a bounded queue. Work items carry a
+generation number; when the user starts speaking again (`barge-in`) the
+generation is bumped, playback is flushed, and in-flight LLM tokens are dropped
+within one token.
+
+File path (`process_file`) runs the same stages synchronously, which is what
+`aivoice once`, `aivoice selftest` and `aivoice bench` use.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import queue
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from .audio.io import AudioCapture, open_player, read_wav, resolve_input, write_wav
+from .audio.vad import SpeechSegment, build_segmenter
+from .autoprofile import ProfileWatcher
+from .config import Config
+from .cue import Cue
+from .errors import AIVoiceError, ModelMissingError, StageError
+from .metrics import Metrics
+from .ptt import KeyListener, PttSegmenter, PttSocket, StdinToggle
+from .stages.denoise import build_denoiser
+from .stages.llm import Rewriter, clean_llm_text
+from .stages.stt import Transcriber
+from .stages.tts import Synthesizer
+from .text.chunker import SentenceChunker
+from .text.glossary import Glossary
+from .text.guard import Action, decide
+
+log = logging.getLogger(__name__)
+
+FRAME = 512  # 32 ms @ 16 kHz, Silero's required chunk
+
+
+@dataclass
+class Utterance:
+    id: int
+    audio: np.ndarray
+    sample_rate: int
+    end_ts: float  # perf_counter timestamp of end of speech
+    generation: int
+
+
+@dataclass
+class TextJob:
+    id: int
+    text: str
+    generation: int
+    end_ts: float
+    source: str = "llm"  # llm | skip
+
+
+@dataclass
+class FileResult:
+    transcript: str = ""
+    corrected: str = ""
+    action: str = ""
+    reason: str = ""
+    output_text: str = ""
+    output_wav: str = ""
+    language: str = ""
+    timings: dict = field(default_factory=dict)
+    segments: int = 0
+
+
+class Pipeline:
+    def __init__(self, cfg: Config, *, metrics: Metrics | None = None) -> None:
+        self.cfg = cfg
+        self.metrics = metrics or Metrics(cfg.resolve(cfg.runtime.metrics_jsonl))
+        self.glossary = Glossary.load(cfg.resolve(cfg.llm.glossary_path))
+        self.denoiser = build_denoiser(cfg.denoise)
+        self.transcriber = Transcriber(cfg.stt, glossary_prompt=self.glossary.stt_prompt())
+        self.rewriter = Rewriter(cfg.llm)
+        self.synthesizer = Synthesizer(cfg.tts)
+        self.player = None
+        self.capture = None
+
+        self._stop = threading.Event()
+        self._threads: list[threading.Thread] = []
+        self._frame_q: queue.Queue[np.ndarray] = queue.Queue(maxsize=512)
+        self._stt_q: queue.Queue[Utterance] = queue.Queue(maxsize=8)
+        self._llm_q: queue.Queue[TextJob] = queue.Queue(maxsize=16)
+        self._tts_q: queue.Queue[TextJob] = queue.Queue(maxsize=32)
+        self._gen = 0
+        self._gen_lock = threading.Lock()
+        self._next_id = 0
+        self._t0 = time.perf_counter()
+        self._frame_buf = np.zeros(0, dtype=np.float32)
+        self._first_audio_at: dict[int, float] = {}
+        self._segmenter = None
+        self._fatal: str | None = None
+        self.cue = Cue(cfg.runtime.status_cue, notify=cfg.runtime.notify)
+        self._ptt_socket: PttSocket | None = None
+        self._ptt_stdin: StdinToggle | None = None
+        self._ptt_key: KeyListener | None = None
+        self._profiler: ProfileWatcher | None = None
+
+    # ------------------------------------------------------------------ #
+    # Lifecycle
+    # ------------------------------------------------------------------ #
+    def prepare(self, *, load_llm: bool = True) -> Pipeline:
+        """Load and warm every model before audio starts (avoids first-turn jank)."""
+        t0 = time.perf_counter()
+        log.info("loading models...")
+        self.transcriber.load()
+        self.transcriber.warmup()
+        if self.cfg.tts.enabled and self.cfg.tts.backend != "none":
+            self.synthesizer.load()
+            self.synthesizer.warmup()
+        if load_llm and self.cfg.llm.enabled and self.cfg.runtime.mode != "passthrough":
+            self.rewriter.load()
+            self.rewriter.warmup()
+        self.denoiser.warmup()
+        log.info("models ready in %.1f s", time.perf_counter() - t0)
+        return self
+
+    def start(self) -> Pipeline:
+        if self.cfg.runtime.mode == "passthrough":
+            return self._start_passthrough()
+        self.prepare()
+        if self.cfg.runtime.ptt:
+            self._segmenter = PttSegmenter(
+                self.cfg.vad,
+                self.cfg.audio.capture_rate,
+                on_speech_start=self._on_speech_start,
+            )
+        else:
+            self._segmenter = build_segmenter(
+                self.cfg.vad, self.cfg.audio.capture_rate, on_speech_start=self._on_speech_start
+            )
+        self.player = open_player(self.cfg.audio, samplerate=self.synthesizer.cfg.sample_rate)
+        choice = resolve_input(self.cfg.audio)
+        self._t0 = time.perf_counter()
+        self.capture = AudioCapture(
+            self.cfg.audio, self._on_frame, device=choice.index
+        ).start()
+        for target, name in (
+            (self._vad_worker, "aivoice-vad"),
+            (self._stt_worker, "aivoice-stt"),
+            (self._llm_worker, "aivoice-llm"),
+            (self._tts_worker, "aivoice-tts"),
+            (self._cue_worker, "aivoice-cue"),
+        ):
+            th = threading.Thread(target=target, name=name, daemon=True)
+            th.start()
+            self._threads.append(th)
+        self._start_ptt_sources()
+        if self.cfg.runtime.auto_profile:
+            self._profiler = ProfileWatcher(
+                self.cfg,
+                interval=self.cfg.runtime.profile_interval_s,
+                on_change=self._on_profile,
+            ).start()
+        self.cue.listening()
+        log.info("pipeline running (mode=%s%s). Ctrl-C to stop.",
+                 self.cfg.runtime.mode, ", push-to-talk" if self.cfg.runtime.ptt else "")
+        return self
+
+    def run_forever(self) -> None:
+        try:
+            while not self._stop.wait(0.25):
+                if self._fatal:
+                    raise StageError(self._fatal)
+        except KeyboardInterrupt:
+            log.info("interrupted")
+        finally:
+            self.stop()
+
+    def stop(self) -> None:
+        if getattr(self, "_stopped", False):
+            return
+        self._stopped = True
+        self._stop.set()
+        for src in (self._ptt_socket, self._ptt_stdin, self._ptt_key):
+            if src is not None:
+                try:
+                    src.close()
+                except Exception as exc:  # noqa: BLE001
+                    log.debug("ptt source close failed: %s", exc)
+        if self._profiler is not None:
+            self._profiler.stop()
+            self._profiler = None
+        if self.capture is not None:
+            self.capture.stop()
+        for th in self._threads:
+            th.join(timeout=2.0)
+        self._threads.clear()
+        if self.player is not None:
+            self.player.close()
+            self.player = None
+        self.cue.close()
+        log.info("pipeline stopped")
+        if self.metrics.names():
+            print(self.metrics.table(), flush=True)
+
+    # ------------------------------------------------------------------ #
+    # Push-to-talk
+    # ------------------------------------------------------------------ #
+    def press(self) -> None:
+        """Begin a PTT utterance (called by the socket/stdin/key source)."""
+        if isinstance(self._segmenter, PttSegmenter):
+            self._segmenter.press()
+
+    def release(self) -> None:
+        """End a PTT utterance and finalise it immediately."""
+        if not isinstance(self._segmenter, PttSegmenter):
+            return
+        for seg in self._segmenter.release():
+            self._enqueue_utterance(seg)
+
+    def _start_ptt_sources(self) -> None:
+        if not self.cfg.runtime.ptt:
+            return
+        started = False
+        if self.cfg.runtime.ptt_socket:
+            self._ptt_socket = PttSocket(
+                self.cfg.runtime.ptt_socket, self.press, self.release
+            ).start()
+            started = True
+        if self.cfg.runtime.ptt_stdin or not (self.cfg.runtime.ptt_socket or self.cfg.runtime.ptt_key):
+            self._ptt_stdin = StdinToggle(self.press, self.release).start()
+            started = True
+        if self.cfg.runtime.ptt_key:
+            try:
+                self._ptt_key = KeyListener(
+                    self.cfg.runtime.ptt_key, self.press, self.release
+                ).start()
+                started = True
+            except (RuntimeError, ValueError) as exc:
+                log.warning("global PTT key unavailable: %s", exc)
+        if not started:
+            log.warning(
+                "push-to-talk is enabled but no trigger is configured; "
+                "set runtime.ptt_socket, runtime.ptt_stdin or runtime.ptt_key"
+            )
+
+    # ------------------------------------------------------------------ #
+    # Status cue / auto profile
+    # ------------------------------------------------------------------ #
+    def _cue_worker(self) -> None:
+        while not self._stop.is_set():
+            if self._stop.wait(0.1):
+                return
+            player = self.player
+            if player is None:
+                continue
+            if (
+                not player.playing
+                and self._tts_q.empty()
+                and self._llm_q.empty()
+                and self._stt_q.empty()
+            ):
+                if isinstance(self._segmenter, PttSegmenter) and self._segmenter.active:
+                    self.cue.listening()
+                else:
+                    self.cue.idle()
+
+    def _on_profile(self, name: str, window: str, applied: dict) -> None:
+        log.info("auto profile -> %s (%s)", name, window or "no window")
+        if "vad.min_silence_ms" in applied and self._segmenter is not None:
+            self._segmenter.set_min_silence_ms(applied["vad.min_silence_ms"])
+        if applied:
+            log.info("profile overrides: %s", applied)
+
+    # ------------------------------------------------------------------ #
+    # Capture / VAD
+    # ------------------------------------------------------------------ #
+    def _on_frame(self, frame: np.ndarray) -> None:
+        try:
+            self._frame_q.put_nowait(frame)
+        except queue.Full:
+            try:
+                self._frame_q.get_nowait()
+                self._frame_q.put_nowait(frame)
+            except queue.Empty:
+                pass
+
+    def _on_speech_start(self) -> None:
+        """Barge-in: user started talking over the AI."""
+        self.cue.listening()
+        if not self.cfg.runtime.barge_in:
+            return
+        with self._gen_lock:
+            self._gen += 1
+            gen = self._gen
+        if self.player is not None and self.player.playing:
+            log.info("barge-in (generation %d): flushing playback", gen)
+            self.player.stop()
+        # Everything queued belongs to an older generation: discard it.
+        while True:
+            try:
+                self._tts_q.get_nowait()
+            except queue.Empty:
+                break
+
+    def _vad_worker(self) -> None:
+        assert self._segmenter is not None
+        while not self._stop.is_set():
+            try:
+                frame = self._frame_q.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            self._frame_buf = np.concatenate([self._frame_buf, frame])
+            while self._frame_buf.size >= FRAME:
+                chunk, self._frame_buf = self._frame_buf[:FRAME], self._frame_buf[FRAME:]
+                for seg in self._segmenter.feed(chunk):
+                    self._enqueue_utterance(seg)
+        for seg in self._segmenter.flush():
+            self._enqueue_utterance(seg)
+
+    def _enqueue_utterance(self, seg: SpeechSegment) -> None:
+        if seg.audio.size == 0:
+            return
+        self._next_id += 1
+        with self._gen_lock:
+            gen = self._gen
+        item = Utterance(
+            id=self._next_id,
+            audio=seg.audio,
+            sample_rate=seg.sample_rate,
+            end_ts=self._t0 + seg.end_s,
+            generation=gen,
+        )
+        try:
+            self._stt_q.put_nowait(item)
+            self.cue.processing("transcribing")
+        except queue.Full:
+            try:
+                self._stt_q.get_nowait()
+                self._stt_q.put_nowait(item)
+            except queue.Empty:
+                pass
+
+    # ------------------------------------------------------------------ #
+    # STT
+    # ------------------------------------------------------------------ #
+    def _stt_worker(self) -> None:
+        while not self._stop.is_set():
+            try:
+                item = self._stt_q.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if self._is_stale(item.generation):
+                log.debug("dropping stale utterance %d", item.id)
+                continue
+            try:
+                with self.metrics.timer("denoise_ms"):
+                    clean = self.denoiser.process(item.audio, item.sample_rate)
+                with self.metrics.timer("stt_ms"):
+                    tr = self.transcriber.transcribe(clean, item.sample_rate)
+                self.metrics.record("stt_rtf", tr.latency_ms / max(1.0, tr.duration_s * 1000))
+                if not tr.text.strip():
+                    log.info("[%d] (no speech recognised)", item.id)
+                    continue
+                corrected, fixes = self.glossary.correct_transcript(tr.text)
+                if fixes:
+                    log.info("[%d] glossary fixes: %s", item.id, ", ".join(f"{c.original}->{c.corrected}" for c in fixes))
+                self._log_transcript(item.id, tr.text, corrected, tr.language)
+                if self.cfg.runtime.save_wav_dir:
+                    d = self.cfg.resolve(self.cfg.runtime.save_wav_dir)
+                    write_wav(d / f"utt_{item.id:04d}_in.wav", clean, item.sample_rate)
+                if self._is_stale(item.generation):
+                    log.debug("dropping utterance %d superseded during STT", item.id)
+                    continue
+                job = TextJob(item.id, corrected, item.generation, item.end_ts)
+                self.cue.processing("thinking")
+                try:
+                    self._llm_q.put_nowait(job)
+                except queue.Full:
+                    log.warning("LLM queue full; dropping utterance %d", item.id)
+            except ModelMissingError as exc:
+                self._fatal = str(exc)
+                log.error("%s", exc)
+                return
+            except AIVoiceError as exc:
+                log.error("STT stage failed: %s", exc)
+            except Exception:
+                log.exception("unexpected STT failure")
+
+    # ------------------------------------------------------------------ #
+    # LLM
+    # ------------------------------------------------------------------ #
+    def _llm_worker(self) -> None:
+        while not self._stop.is_set():
+            try:
+                job = self._llm_q.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if self._is_stale(job.generation):
+                continue
+            try:
+                self._process_text(job)
+            except AIVoiceError as exc:
+                log.error("LLM stage failed: %s", exc)
+                self._emit(job, job.text, source="fallback")
+            except Exception:
+                log.exception("unexpected LLM failure")
+                self._emit(job, job.text, source="fallback")
+
+    def _process_text(self, job: TextJob) -> None:
+        fs = self.cfg.llm.fast_skip
+        with self.metrics.timer("guard_ms"):
+            decision = decide(
+                job.text,
+                min_words_for_llm=fs.min_words_for_llm,
+                drop_fillers=fs.drop_fillers,
+                skip_if_grammatical=fs.skip_if_grammatical,
+            ) if fs.enabled else None
+        if decision is not None:
+            self.metrics.record("guard_us", decision.elapsed_ms * 1000)
+            if decision.action is Action.DROP:
+                log.info("[%d] dropped (%s)", job.id, decision.reason)
+                return
+            if decision.action is Action.SKIP_LLM:
+                self.metrics.counter("llm_skipped")
+                log.info("[%d] fast-skip LLM (%s): %r", job.id, decision.reason, decision.text[:90])
+                self._emit(job, decision.text, source="skip")
+                return
+        if not self.cfg.llm.enabled or self.cfg.runtime.mode == "passthrough":
+            self._emit(job, job.text, source="skip")
+            return
+
+        mode = "translate" if self.cfg.runtime.mode == "translate" else "rewrite"
+        masked = self.glossary.protect(job.text)
+        has_masks = bool(masked.mapping or masked.patterns)
+        t0 = time.perf_counter()
+        first_token_at: float | None = None
+        chunks: list[str] = []
+        emitted_any = False
+
+        chunker = SentenceChunker(
+            min_chars=18,
+            max_chars=min(110, self.cfg.tts.max_chars),
+            hard_max=min(180, self.cfg.tts.max_chars + 40),
+            first_min_chars=self.cfg.tts.first_chunk_min_chars,
+        )
+
+        def on_piece(piece: str) -> None:
+            nonlocal first_token_at, emitted_any
+            if first_token_at is None:
+                first_token_at = time.perf_counter()
+                self.metrics.record("llm_first_token_ms", (first_token_at - t0) * 1000)
+            for chunk in chunker.feed(piece):
+                chunks.append(chunk)
+                if not has_masks:
+                    emitted_any = True
+                    self._emit(job, chunk, source="llm")
+
+        if has_masks:
+            # Correctness over latency: validate the whole rewrite before speaking
+            # so a dropped name/price can fall back to the transcript.
+            raw = self.rewriter.rewrite(
+                masked.text, mode=mode, should_stop=lambda: self._is_stale(job.generation)
+            )
+            final = self.glossary.apply_llm_output(job.text, raw, masked)
+            safe_chunker = SentenceChunker(
+                min_chars=18, max_chars=min(110, self.cfg.tts.max_chars),
+                first_min_chars=self.cfg.tts.first_chunk_min_chars,
+            )
+            for chunk in safe_chunker.feed(final) + safe_chunker.flush():
+                self._emit(job, chunk, source="llm")
+        else:
+            for piece in self.rewriter.stream(
+                masked.text, mode=mode, should_stop=lambda: self._is_stale(job.generation)
+            ):
+                on_piece(piece)
+                if self._is_stale(job.generation):
+                    break
+            tail = chunker.flush()
+            for chunk in tail:
+                if not has_masks:
+                    emitted_any = True
+                    self._emit(job, chunk, source="llm")
+            raw = " ".join([*chunks, *tail])
+            final = clean_llm_text(raw) or job.text
+            if not emitted_any and not self._is_stale(job.generation):
+                self._emit(job, job.text, source="fallback")
+        self.metrics.record("llm_ms", (time.perf_counter() - t0) * 1000)
+        if self.cfg.runtime.print_transcript:
+            print(f"  -> {final}", flush=True)
+        if self.cfg.runtime.save_wav_dir:
+            d = self.cfg.resolve(self.cfg.runtime.save_wav_dir)
+            d.mkdir(parents=True, exist_ok=True)
+            (d / f"utt_{job.id:04d}.txt").write_text(
+                json.dumps({"in": job.text, "out": final, "mode": mode}, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+
+    def _emit(self, job: TextJob, text: str, *, source: str) -> None:
+        text = (text or "").strip()
+        if not text or self._is_stale(job.generation):
+            return
+        try:
+            self._tts_q.put_nowait(TextJob(job.id, text, job.generation, job.end_ts, source))
+        except queue.Full:
+            log.warning("TTS queue full; dropping clause")
+
+    # ------------------------------------------------------------------ #
+    # TTS
+    # ------------------------------------------------------------------ #
+    def _tts_worker(self) -> None:
+        while not self._stop.is_set():
+            try:
+                job = self._tts_q.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if self._is_stale(job.generation):
+                continue
+            try:
+                t0 = time.perf_counter()
+                audio, sr = self.synthesizer.synthesize(job.text)
+                if audio.size == 0 or self._is_stale(job.generation):
+                    continue
+                if job.id not in self._first_audio_at:
+                    self._first_audio_at[job.id] = time.perf_counter()
+                    self.metrics.record(
+                        "e2e_first_audio_ms", (self._first_audio_at[job.id] - job.end_ts) * 1000
+                    )
+                    if len(self._first_audio_at) > 200:
+                        for old in sorted(self._first_audio_at)[:-100]:
+                            self._first_audio_at.pop(old, None)
+                self.metrics.record("tts_ms", (time.perf_counter() - t0) * 1000)
+                self.metrics.record("tts_audio_s", audio.size / sr)
+                assert self.player is not None
+                self.player.play(audio, sr)
+                self.cue.speaking()
+                log.debug("[%d] spoke %r", job.id, job.text[:60])
+            except AIVoiceError as exc:
+                log.error("TTS failed: %s", exc)
+            except Exception:
+                log.exception("unexpected TTS failure")
+
+    # ------------------------------------------------------------------ #
+    # Passthrough mode
+    # ------------------------------------------------------------------ #
+    def _start_passthrough(self) -> Pipeline:
+        log.info("passthrough mode: denoise only, no STT/LLM/TTS")
+        self.player = open_player(self.cfg.audio, samplerate=48000)
+        choice = resolve_input(self.cfg.audio)
+
+        def on_frame(frame: np.ndarray) -> None:
+            if self.player is None:
+                return
+            self.player.play(frame, self.cfg.audio.capture_rate)
+
+        self.capture = AudioCapture(self.cfg.audio, on_frame, device=choice.index).start()
+        return self
+
+    # ------------------------------------------------------------------ #
+    # Helpers
+    # ------------------------------------------------------------------ #
+    def _is_stale(self, gen: int) -> bool:
+        with self._gen_lock:
+            return gen != self._gen
+
+    def _log_transcript(self, uid: int, raw: str, corrected: str, lang: str) -> None:
+        if not self.cfg.runtime.print_transcript:
+            return
+        if corrected != raw:
+            print(f"[{uid}] {lang}: {raw}", flush=True)
+            print(f"      corrected: {corrected}", flush=True)
+        else:
+            print(f"[{uid}] {lang}: {corrected}", flush=True)
+
+    # ------------------------------------------------------------------ #
+    # Offline processing (no audio hardware required)
+    # ------------------------------------------------------------------ #
+    def process_file(
+        self,
+        input_path: str | Path,
+        output_path: str | Path,
+        *,
+        use_vad: bool = True,
+        language: str | None = None,
+    ) -> FileResult:
+        self.prepare()
+        audio, sr = read_wav(input_path, target_rate=16000)
+        result = FileResult()
+        if use_vad:
+            seg = build_segmenter(self.cfg.vad, sr)
+            segments: list[SpeechSegment] = []
+            for i in range(0, len(audio), FRAME):
+                segments.extend(seg.feed(audio[i : i + FRAME]))
+            segments.extend(seg.flush())
+            if not segments:
+                log.warning("VAD found no speech; processing the whole file")
+                segments = [SpeechSegment(audio, 0.0, len(audio) / sr, sr)]
+        else:
+            segments = [SpeechSegment(audio, 0.0, len(audio) / sr, sr)]
+        result.segments = len(segments)
+        rendered: list[np.ndarray] = []
+        out_sr = self.cfg.tts.sample_rate
+
+        for idx, s in enumerate(segments):
+            t_start = time.perf_counter()
+            clean = self.denoiser.process(s.audio, s.sample_rate)
+            tr = self.transcriber.transcribe(clean, s.sample_rate, language=language)
+            result.transcript += (" " if result.transcript else "") + tr.text
+            result.language = tr.language
+            corrected, _fixes = self.glossary.correct_transcript(tr.text)
+            result.corrected = corrected
+            decision = decide(
+                corrected,
+                min_words_for_llm=self.cfg.llm.fast_skip.min_words_for_llm,
+                drop_fillers=self.cfg.llm.fast_skip.drop_fillers,
+                skip_if_grammatical=self.cfg.llm.fast_skip.skip_if_grammatical,
+            )
+            result.action, result.reason = decision.action.value, decision.reason
+            if decision.action is Action.DROP:
+                continue
+            final = corrected
+            if decision.action is Action.REWRITE and self.cfg.llm.enabled:
+                masked = self.glossary.protect(corrected)
+                mode = "translate" if self.cfg.runtime.mode == "translate" else "rewrite"
+                raw = self.rewriter.rewrite(masked.text, mode=mode)
+                final = self.glossary.apply_llm_output(corrected, raw, masked)
+            result.output_text += (" " if result.output_text else "") + final
+            chunks = SentenceChunker(
+                min_chars=18, max_chars=min(110, self.cfg.tts.max_chars)
+            )
+            pieces = chunks.feed(final) + chunks.flush()
+            for piece in pieces:
+                a, asr = self.synthesizer.synthesize(piece)
+                if a.size:
+                    rendered.append(a)
+                    out_sr = asr
+            result.timings[f"utterance_{idx}_ms"] = (time.perf_counter() - t_start) * 1000
+
+        if rendered:
+            gap = np.zeros(int(0.06 * out_sr), dtype=np.float32)
+            merged: list[np.ndarray] = []
+            for a in rendered:
+                merged.extend([a, gap])
+            write_wav(output_path, np.concatenate(merged), out_sr)
+            result.output_wav = str(output_path)
+        else:
+            write_wav(output_path, np.zeros(0, dtype=np.float32), out_sr)
+            result.output_wav = str(output_path)
+        return result
+
+    def say(self, text: str, *, output_wav: str | Path | None = None) -> None:
+        """Speak text into the virtual mic (or a WAV). Used by `aivoice say`."""
+        self.synthesizer.load()
+        self.synthesizer.warmup()
+        player = open_player(self.cfg.audio, wav_path=output_wav, samplerate=self.cfg.tts.sample_rate)
+        try:
+            for audio, sr in self.synthesizer.synthesize_chunks(text):
+                player.play(audio, sr)
+            player.wait_until_idle(timeout=max(5.0, len(text) / 8))
+        finally:
+            player.close()
+
+
+__all__ = ["FRAME", "FileResult", "Pipeline", "TextJob", "Utterance"]
