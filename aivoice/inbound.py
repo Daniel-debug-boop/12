@@ -93,7 +93,7 @@ class InboundPipeline:
             self.rewriter.warmup()
         if self.cfg.tts.enabled and self.cfg.tts.backend != "none":
             self.synthesizer.load()
-            self.synthesizer.warmup()
+            self.synthesizer.warmup(profile=self.cfg.runtime.profile)
         log.info("inbound models ready in %.1f s", time.perf_counter() - t0)
         return self
 
@@ -237,6 +237,7 @@ class InboundPipeline:
             self._thread.join(timeout=3.0)
         if self.player is not None:
             self.player.close()
+        self.synthesizer.close()
         self.cue.close()
         log.info("inbound stopped")
 

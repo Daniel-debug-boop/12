@@ -23,6 +23,13 @@ environment is 2 vCPU with 7 GB RAM; latency depends on CPU allocation, audio
 length, and the selected models. Downloaded model files require approximately
 1.24 GB.
 
+**Platform caveats:** Linux with PulseAudio or PipeWire (`pactl`) is the tested
+live-call target (Ubuntu 24.04); allow at least 2 CPU cores, 4 GB RAM and 2 GB
+free disk, with 2 vCPU / 7 GB RAM as the measured reference. macOS can run
+capture/playback and file workflows but needs a third-party virtual audio
+device for a virtual microphone. On Windows, use WSL2; live audio routing needs
+a reachable host PulseAudio/PipeWire server. A GPU is not required.
+
 ---
 
 ## Quick Start (Linux)
@@ -40,11 +47,11 @@ source .venv/bin/activate
 pip install -r requirements.txt
 pip install -e .
 
-# 3. Build llama-cpp-python (5–20 min on CPU)
+# 3. Optional: build llama-cpp-python for accurate-rewrite mode (5–20 min on CPU)
 CMAKE_ARGS="-DGGML_NATIVE=ON" MAKEFLAGS="-j$(nproc)" \
   pip install --no-cache-dir llama-cpp-python==0.3.38
 
-# 4. Download models (~1.24 GB)
+# 4. Download models (~1.24 GB; Gemma is only needed for LLM rewrites)
 python -m aivoice download
 
 # 5. Create virtual mic (PulseAudio/PipeWire)
@@ -85,16 +92,22 @@ Or use the one-shot installer:
 
 | Mode | Backend | Recommended use |
 |------|---------|-----------------|
-| **Fast** | Piper | Default for calls, gaming and Discord; clause streaming and punctuation-aware prosody. |
-| **Identity** | Optional OpenVoice V2 command | Longer or emphatic clauses when at least four CPUs are available. The command is opt-in and runs only when configured. |
+| **Passthrough** | Denoise only | Lowest processing overhead; no transcription, correction, or TTS. |
+| **Fast call** | Piper, LLM disabled | Lowest-latency live chat and gaming. |
+| **Accurate rewrite** | Piper + Gemma | Grammar correction; waits for a complete rewrite and checks content retention before speaking. Higher latency. |
+| **Speaker timbre preset** | Optional persistent OpenVoice V2 worker | Selected clauses when at least four CPUs are available; not real-time audio-to-audio cloning. |
 
-Piper remains active for the `discord`, `game` and `low_latency` profiles. In
-the default profile, an optional `tts.expressive_command` is selected only for
-long clauses or expressive punctuation, and only when the process can use at
-least `tts.expressive_min_cores` CPUs (4 by default). OpenVoice V2 transfers
-speaker timbre; it does not infer a speaker's emotion from the reference clip.
-The base TTS and punctuation provide the delivery. See
-[`config/clone.example.yaml`](config/clone.example.yaml) for hybrid setup.
+Use `--profile fast_call` for the responsive profile or
+`--profile accurate_rewrite` when correction matters more than latency.
+`discord`, `game`, and `low_latency` remain aliases for the fast behavior.
+Use `--mode passthrough` for denoising without speech recognition or synthesis.
+Speaker timbre conversion is opt-in and starts a warm worker during preparation
+when configured and CPU-eligible; it is bypassed by fast-call profiles. This
+text-to-speech conversion transfers a clean speaker's timbre rather than
+cloning live audio or its natural emotion, and may be too slow for mid-call use
+on inexpensive CPUs. Treat it as an optional voice preset for calls or
+storytelling, and benchmark before enabling it. See
+[`config/clone.example.yaml`](config/clone.example.yaml) for setup.
 
 ---
 
@@ -139,15 +152,21 @@ Precedence (highest last):
 aivoice run --mode translate --set llm.target_language=Urdu
 aivoice run --set tts.voice=am_michael
 aivoice run --set vad.min_silence_ms=260 --set llm.enabled=false  # Discord low-latency
+aivoice run --profile fast_call
+aivoice run --profile accurate_rewrite
+aivoice run --mode passthrough  # denoise only; no STT, LLM, or TTS
 AIVOICE__RUNTIME__MODE=translate aivoice run
 ```
 
 Piper's `length_scale` is derived from `tts.speed` (`length_scale = 1 / speed`);
 `tts.piper_noise_scale` and `tts.piper_noise_w_scale` make small prosody
 adjustments without an additional processing stage. The defaults are `0.7` and
-`0.9`. For optional identity routing, configure
-`tts.expressive_command` as shown in the clone example. Leave it empty to keep
-all synthesis on Piper.
+`0.9`. For optional speaker-timbre routing, configure
+`tts.expressive_worker_command` as shown in the clone example to keep an
+OpenVoice process warm across clauses. `tts.expressive_command` remains
+available for simpler one-shot commands, but starts a process per routed clause.
+Leave both empty to keep all synthesis on Piper; this optional conversion
+synthesizes from text and is not live audio-to-audio voice cloning.
 
 ---
 
@@ -265,11 +284,12 @@ A pack is a zip containing `pack.json` + optional `glossary.json`. Only allow-li
 
 ## Optional OpenVoice V2 identity mode
 
-The hybrid configuration keeps Piper as the normal synthesis path and uses an
-optional external TTS command for selected clauses. The command receives
-`{text}`, `{out}`, `{ref}`, `{cache}`, `{lang}` and `{voice}` placeholders and
-must write a WAV to `{out}`. Configure `expressive_command` and the CPU/length
-thresholds in `tts`; routing is disabled when the command is empty.
+The hybrid configuration keeps Piper as the normal synthesis path and starts an
+optional worker during model warmup. A worker accepts JSON lines on stdin and
+returns a JSON response after writing the requested WAV. Its startup command
+uses `{python}`, `{ref}`, `{cache}`, `{lang}` and `{voice}` placeholders.
+Configure `expressive_worker_command` and the CPU/length thresholds in `tts`;
+routing is disabled when the worker and one-shot command are both empty.
 
 `config/clone.example.yaml` provides a hybrid template:
 
@@ -277,13 +297,13 @@ thresholds in `tts`; routing is disabled when the command is empty.
 aivoice run --config config/clone.example.yaml
 ```
 
-`examples/cloner_openvoice2.py` performs OpenVoice V2 tone-color conversion over
-an espeak-ng base utterance. A short reference clip supplies speaker identity;
-it does not itself provide emotion or stress cues. The base TTS and preserved
-punctuation determine delivery. The speaker embedding is cached, but the
-converter is loaded in a subprocess for each routed clause, so expect noticeably
-higher latency than Piper. Use this selectively and benchmark on the target
-machine. Other external models can use the same WAV-command interface.
+`examples/cloner_openvoice2.py --serve` loads OpenVoice and the speaker
+embeddings once, then reuses them for each selected clause. A short reference
+clip supplies speaker identity; it does not itself provide emotion or stress
+cues. The base TTS and preserved punctuation determine delivery. Warm reuse
+avoids model reloads per clause, but conversion still costs more than Piper and
+startup takes longer. Benchmark on the target machine before live use.
+`expressive_command` remains available for one-shot WAV-producing commands.
 
 For applications that need every utterance cloned, the existing
 `tts.backend: command` plus `tts.command` settings still select a command
@@ -351,6 +371,8 @@ tests/
 ├── test_metrics.py
 ├── test_audio.py
 ├── test_llm.py
+├── test_doctor.py
+├── test_profiles.py
 └── test_tts.py
 .github/workflows/ci.yml # test and lint checks
 Dockerfile / docker-entrypoint.sh   # CPU container, models in /data

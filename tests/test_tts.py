@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sys
+
 import numpy as np
 
 from aivoice.config import TtsConfig
@@ -15,6 +17,28 @@ def test_expressive_route_requires_configured_command_and_cpu_headroom(monkeypat
     monkeypatch.setattr("aivoice.stages.tts.available_cpu_count", lambda: 4)
     assert synthesizer._use_expressive_backend("That is wonderful!", "balanced")
     assert not synthesizer._use_expressive_backend("A short question?", "balanced")
+
+
+def test_persistent_worker_is_preloaded_only_for_eligible_profiles(monkeypatch):
+    synthesizer = Synthesizer(
+        TtsConfig(expressive_worker_command=["python", "worker.py"])
+    )
+    monkeypatch.setattr("aivoice.stages.tts.available_cpu_count", lambda: 4)
+    calls = []
+    monkeypatch.setattr(synthesizer, "load", lambda: calls.append("load"))
+    monkeypatch.setattr(
+        synthesizer, "_ensure_expressive_worker", lambda: calls.append("worker")
+    )
+    monkeypatch.setattr(
+        synthesizer, "synthesize", lambda *args, **kwargs: (np.ones(1), 22050)
+    )
+
+    synthesizer.warmup(profile="fast_call")
+    assert calls == ["load"]
+
+    calls.clear()
+    synthesizer.warmup(profile="balanced")
+    assert calls == ["load", "worker"]
 
 
 def test_expressive_route_invokes_command_when_eligible(monkeypatch):
@@ -45,3 +69,44 @@ def test_low_latency_profiles_always_keep_piper(monkeypatch):
 
     assert not synthesizer._use_expressive_backend("That is wonderful!", "discord")
     assert not synthesizer._use_expressive_backend("A long " * 20, "game")
+
+
+def test_persistent_worker_can_be_selected_for_expressive_text(monkeypatch):
+    synthesizer = Synthesizer(
+        TtsConfig(expressive_worker_command=["python", "worker.py"])
+    )
+    monkeypatch.setattr("aivoice.stages.tts.available_cpu_count", lambda: 4)
+
+    assert synthesizer._use_expressive_backend("That is wonderful!", "balanced")
+
+
+def test_persistent_worker_is_started_once(monkeypatch):
+    synthesizer = Synthesizer(
+        TtsConfig(expressive_worker_command=["{python}", "worker.py", "--serve"])
+    )
+    starts = []
+
+    class FakeWorker:
+        stdin = None
+        stdout = None
+
+        @staticmethod
+        def poll():
+            return None
+
+        @staticmethod
+        def wait(timeout=None):
+            return 0
+
+    monkeypatch.setattr(
+        "aivoice.stages.tts.subprocess.Popen",
+        lambda argv, **kwargs: starts.append((argv, kwargs)) or FakeWorker(),
+    )
+    monkeypatch.setattr(synthesizer, "_read_expressive_worker_line", lambda: {"ready": True})
+
+    synthesizer._ensure_expressive_worker()
+    synthesizer._ensure_expressive_worker()
+
+    assert len(starts) == 1
+    assert starts[0][0][0] == sys.executable
+    synthesizer.close()

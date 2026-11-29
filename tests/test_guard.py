@@ -27,6 +27,7 @@ def test_broken_grammar_calls_llm():
     for t in [
         "i has went to the market yesterday",
         "he are going to the office tomorrow",
+        "I go to work every day, but my brother go only on Monday.",
         "we need to check the cluster before deploy and also the price is 4500 rupees",
     ]:
         assert decide(t).action is Action.REWRITE, t

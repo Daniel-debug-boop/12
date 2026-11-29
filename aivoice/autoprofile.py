@@ -25,6 +25,17 @@ log = logging.getLogger(__name__)
 
 PROFILES: dict[str, dict] = {
     "balanced": {},
+    "fast_call": {
+        "vad.min_silence_ms": 260,
+        "llm.enabled": False,
+        "tts.first_chunk_min_chars": 8,
+    },
+    "accurate_rewrite": {
+        "vad.min_silence_ms": 350,
+        "llm.enabled": True,
+        "llm.fast_skip.skip_if_grammatical": False,
+        "llm.max_tokens": 48,
+    },
     "low_latency": {
         "vad.min_silence_ms": 260,
         "llm.enabled": False,
@@ -159,6 +170,8 @@ def classify(window: ActiveWindow | None) -> str:
 _ALLOWED = {
     "vad.min_silence_ms",
     "llm.enabled",
+    "llm.max_tokens",
+    "llm.fast_skip.skip_if_grammatical",
     "denoise.strength",
     "tts.first_chunk_min_chars",
     "runtime.mode",

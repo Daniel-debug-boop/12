@@ -29,30 +29,33 @@ or license enforcement.
 
 ## Low-latency Discord session
 
-Start with the explicit Discord profile so results do not depend on window
+Start with the explicit fast-call profile so results do not depend on window
 detection:
 
 ```bash
-aivoice run --profile discord --ptt --ptt-stdin
+aivoice run --profile fast_call --ptt --ptt-stdin
 ```
 
 Press Enter to begin speaking and press Enter again to finish. This profile
 keeps Piper on the fast path and disables LLM correction. For corrected speech,
-compare with the balanced profile:
+compare with the accurate-rewrite profile:
 
 ```bash
-aivoice run --profile balanced --ptt --ptt-stdin
+aivoice run --profile accurate_rewrite --ptt --ptt-stdin
 ```
 
-Balanced mode may sound more polished after correction, but adds model latency.
-Do not enable `tts.expressive_command` for the first live comparison; external
-voice-conversion commands can add substantial delay. If you later test one,
-record its latency separately from the Piper baseline.
+Accurate-rewrite mode may improve grammar, but adds model latency. Do not enable
+speaker-timbre conversion for the first live comparison. A configured
+persistent worker loads during warmup; its per-clause conversion still adds
+latency. Record those results separately from the Piper baseline.
 
 ## Acceptance checklist
 
 - Confirm the selected input and output devices after reconnecting a headset or
   restarting the social app.
+- Run `aivoice doctor` with `inbound.enabled: true` before testing inbound
+  translation; resolve any same-sink feedback warning by selecting a separate
+  headphone sink.
 - Test short replies, questions, commas, ellipses, and emphatic speech.
 - Confirm words are not clipped at the beginning or end of push-to-talk turns.
 - Test barge-in and verify stale audio stops before the next response.

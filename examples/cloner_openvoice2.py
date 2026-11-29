@@ -4,16 +4,13 @@
 Wire into AIVoice (config/default.yaml or --set):
 
     tts:
-      backend: command
+      backend: piper
       voice_ref: voices/reference.wav        # ~10 s of the speaker to clone
       embedding_cache: voices/openvoice/se.pt
       lang: en-us
-      command:
+      expressive_worker_command:
         - /path/to/aivoice/examples/cloner_openvoice2.py   # absolute path
-        - --text
-        - "{text}"
-        - --out
-        - "{out}"
+        - --serve
         - --ref
         - "{ref}"
         - --cache
@@ -32,16 +29,17 @@ Setup (one time):
     3. Record a clean 10 s reference clip at any rate (mono preferred) and save
        it as `voices/reference.wav` under your AIVoice data root.
 
-How it works per clause:
+How it works:
     base TTS (espeak-ng by default, override with --base-command, e.g. MeloTTS)
       -> OpenVoice V2 tone-color conversion into the reference speaker
-      -> WAV at --out, which aivoice streams to the virtual microphone.
+      -> WAV returned to AIVoice
 
 Notes for live use:
-    * AIVoice runs this once per clause (subprocess), so the converter model
-      is re-loaded each call (~1-3 s on CPU). That is why speakers are cached:
-      the *target* embedding lands in {cache} and the *base* embedding next to
-      it ({cache}.base.pt); both are skipped once present.
+    * Use --serve through `tts.expressive_worker_command` to keep the converter
+      and speaker embeddings warm across clauses. One-shot `--text`/`--out`
+      mode remains available for direct testing.
+    * Target and base speaker embeddings are cached at {cache} and
+      {cache}.base.pt.
     * OpenVoice V2 adds an inaudible watermark by default; we disable it with
       the flag below. Re-enable with --watermark if you prefer.
 """
@@ -49,10 +47,12 @@ Notes for live use:
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import redirect_stdout
 from pathlib import Path
 
 DEFAULT_BASE_COMMAND = ["espeak-ng", "--stdout"]
@@ -65,8 +65,9 @@ def log(msg: str) -> None:
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--text", required=True, help="clause to synthesize ({text})")
-    p.add_argument("--out", required=True, help="WAV path to write ({out})")
+    p.add_argument("--serve", action="store_true", help="stay alive and accept JSON-line requests")
+    p.add_argument("--text", help="clause to synthesize ({text})")
+    p.add_argument("--out", help="WAV path to write ({out})")
     p.add_argument("--ref", required=True, help="reference speaker clip ({ref})")
     p.add_argument("--cache", required=True,
                    help="path where the target speaker embedding is cached ({cache})")
@@ -109,25 +110,66 @@ def synthesize_base(base_command: list[str], base_voice: str, text: str, dest: P
         raise SystemExit("cloner: base TTS produced no audio")
 
 
+def synthesize_one(
+    args: argparse.Namespace,
+    converter,
+    torch,
+    target_embedding,
+    base_cache: Path,
+    text: str,
+    output: Path,
+) -> None:
+    with tempfile.TemporaryDirectory(prefix="aivoice-cloner-") as td:
+        tmp = Path(td)
+        base_wav = tmp / "base.wav"
+        cmd = args.base_command.split() if args.base_command else list(DEFAULT_BASE_COMMAND)
+        synthesize_base(cmd, args.base_voice, text, base_wav)
+
+        src_se_path = tmp / "src_se.pt"
+        if base_cache.exists():
+            source_embedding = torch.load(base_cache, map_location=args.device)
+        else:
+            source_embedding = converter.extract_se(
+                [str(base_wav)], se_save_path=str(src_se_path)
+            )
+            shutil.move(str(src_se_path), str(base_cache))
+            log(f"cached base speaker embedding at {base_cache.name} (first run only)")
+
+        log("tone-color conversion ...")
+        converted = tmp / "converted.wav"
+        converter.convert(
+            str(base_wav),
+            source_embedding,
+            target_embedding,
+            output_path=str(converted),
+            tau=args.tau,
+        )
+        shutil.copyfile(str(converted), output)
+    if not output.exists() or output.stat().st_size < 44:
+        raise RuntimeError("OpenVoice produced no audio")
+
+
 def main() -> int:
     args = parse_args()
+    if not args.serve and (not args.text or not args.out):
+        raise SystemExit("cloner: --text and --out are required unless --serve is used")
 
-    if args.device == "auto":
-        import torch
-        args.device = "cuda:0" if torch.cuda.is_available() else "cpu"
-
+    protocol_stdout = sys.stdout
     repo = Path(args.repo).expanduser().resolve()
     if not repo.is_dir():
         raise SystemExit(f"cloner: --repo not found: {repo}")
     sys.path.insert(0, str(repo))
     try:
-        import torch
-        from openvoice.api import ToneColorConverter
+        with redirect_stdout(sys.stderr):
+            import torch
+            from openvoice.api import ToneColorConverter
     except ImportError as exc:
         raise SystemExit(
             f"cloner: cannot import openvoice from {repo}: {exc}\n"
             "cloner: pip install -v git+https://github.com/myshell-ai/OpenVoice"
         ) from exc
+    if args.device == "auto":
+        args.device = "cuda:0" if torch.cuda.is_available() else "cpu"
 
     ref = Path(args.ref).expanduser()
     if not ref.exists():
@@ -146,9 +188,10 @@ def main() -> int:
     cache.parent.mkdir(parents=True, exist_ok=True)
 
     log(f"loading OpenVoice V2 converter on {args.device} ...")
-    converter = ToneColorConverter(args.config, device=args.device,
-                                   enable_watermark=bool(args.watermark))
-    converter.load_ckpt(args.ckpt)
+    with redirect_stdout(sys.stderr):
+        converter = ToneColorConverter(args.config, device=args.device,
+                                       enable_watermark=bool(args.watermark))
+        converter.load_ckpt(args.ckpt)
 
     # Target speaker: extract once, then reuse the cache forever.
     if cache.exists():
@@ -156,30 +199,37 @@ def main() -> int:
         tgt_se = torch.load(cache, map_location=args.device)
     else:
         log("extracting target speaker embedding (first run only) ...")
-        tgt_se = converter.extract_se([str(ref)], se_save_path=str(cache))
+        with redirect_stdout(sys.stderr):
+            tgt_se = converter.extract_se([str(ref)], se_save_path=str(cache))
 
-    with tempfile.TemporaryDirectory(prefix="aivoice-cloner-") as td:
-        tmp = Path(td)
-        base_wav = tmp / "base.wav"
-        cmd = args.base_command.split() if args.base_command else list(DEFAULT_BASE_COMMAND)
-        synthesize_base(cmd, args.base_voice, args.text, base_wav)
+    if args.serve:
+        print(json.dumps({"ready": True}), file=protocol_stdout, flush=True)
+        for line in sys.stdin:
+            try:
+                request = json.loads(line)
+                if request.get("shutdown"):
+                    break
+                text, output = request.get("text"), request.get("out")
+                if not isinstance(text, str) or not text.strip() or not isinstance(output, str):
+                    raise ValueError("each request requires non-empty text and an output path")
+                with redirect_stdout(sys.stderr):
+                    synthesize_one(
+                        args, converter, torch, tgt_se, base_cache, text, Path(output)
+                    )
+                print(json.dumps({"ok": True}), file=protocol_stdout, flush=True)
+            except Exception as exc:  # noqa: BLE001 - reply to the request with its failure
+                log(f"request failed: {exc}")
+                print(
+                    json.dumps({"ok": False, "error": str(exc)}),
+                    file=protocol_stdout,
+                    flush=True,
+                )
+        return 0
 
-        src_se_path = tmp / "src_se.pt"
-        # Source (base) speaker embedding: the timbre the converter pulls *from*.
-        if base_cache.exists():
-            src_se = torch.load(base_cache, map_location=args.device)
-        else:
-            src_se = converter.extract_se([str(base_wav)], se_save_path=str(src_se_path))
-            shutil.move(str(src_se_path), str(base_cache))
-            log(f"cached base speaker embedding at {base_cache.name} (first run only)")
-
-        log("tone-color conversion ...")
-        converter.convert(str(base_wav), src_se, tgt_se,
-                          output_path=str(tmp / "converted.wav"), tau=args.tau)
-        shutil.copyfile(str(tmp / "converted.wav"), args.out)
-
-    if not Path(args.out).exists() or Path(args.out).stat().st_size < 44:
-        raise SystemExit("cloner: produced no audio")
+    with redirect_stdout(sys.stderr):
+        synthesize_one(
+            args, converter, torch, tgt_se, base_cache, args.text, Path(args.out)
+        )
     return 0
 
 

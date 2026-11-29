@@ -37,7 +37,8 @@ def test_hybrid_voice_config_loads():
 
     assert cfg.tts.backend == "piper"
     assert cfg.tts.expressive_min_cores == 4
-    assert cfg.tts.expressive_command
+    assert cfg.tts.expressive_worker_command
+    assert not cfg.tts.expressive_command
 
 
 def test_env_override():
@@ -67,6 +68,27 @@ def test_bad_mode_rejected():
 def test_bad_expressive_threshold_rejected():
     with pytest.raises(ConfigError, match="expressive routing thresholds"):
         load_config(overrides=["tts.expressive_min_cores=0"])
+
+
+def test_expressive_command_modes_are_mutually_exclusive():
+    with pytest.raises(ConfigError, match="configure only one"):
+        load_config(
+            overrides=[
+                'tts.expressive_command=["python","single.py"]',
+                'tts.expressive_worker_command=["python","worker.py"]',
+            ]
+        )
+
+
+def test_expressive_routing_requires_piper_backend():
+    with pytest.raises(ConfigError, match="requires tts.backend=piper"):
+        load_config(
+            overrides=[
+                "tts.backend=command",
+                'tts.command=["python","tts.py"]',
+                'tts.expressive_worker_command=["python","worker.py"]',
+            ]
+        )
 
 
 def test_silero_requires_32ms_blocks():

@@ -437,6 +437,146 @@ def cmd_glossary(args) -> int:
 # --------------------------------------------------------------------------- #
 # Doctor
 # --------------------------------------------------------------------------- #
+def _matching_device(query: str | None, choices: list[str]) -> str | None:
+    if not query:
+        return None
+    needle = query.strip().lower()
+    return next(
+        (name for name in choices if needle == name.lower() or needle in name.lower() or name.lower() in needle),
+        None,
+    )
+
+
+def _routing_checks(
+    cfg: Config,
+    *,
+    sinks: list[str],
+    sources: list[str],
+    input_devices: list[str],
+    output_devices: list[str],
+    default_sink: str | None,
+    default_input: str | None,
+) -> list[tuple[str, str, str]]:
+    rows: list[tuple[str, str, str]] = []
+    audio_input = cfg.audio.input_device or default_input
+    if audio_input and (
+        "ai_clean_mic" in audio_input.lower()
+        or "ai_virtual_mic" in audio_input.lower()
+        or "monitor" in audio_input.lower()
+    ):
+        rows.append(
+            _check(
+                "assistant input routing",
+                False,
+                f"{audio_input!r} looks like a monitor/virtual output; select a physical microphone to avoid loops",
+                warn=True,
+            )
+        )
+    if cfg.audio.input_device and not _matching_device(
+        cfg.audio.input_device, input_devices + sources
+    ):
+        rows.append(
+            _check(
+                "configured microphone",
+                False,
+                f"{cfg.audio.input_device!r} did not match an available input",
+                warn=True,
+            )
+        )
+    if cfg.audio.output_device and not _matching_device(
+        cfg.audio.output_device, output_devices + sinks
+    ):
+        rows.append(
+            _check(
+                "configured virtual mic",
+                False,
+                f"{cfg.audio.output_device!r} did not match an available output",
+                warn=True,
+            )
+        )
+
+    if cfg.inbound.enabled:
+        source_query = cfg.inbound.input_device
+        if source_query is None and default_sink:
+            source_query = f"{default_sink}.monitor"
+        source = _matching_device(source_query, sources) or source_query
+        output_query = cfg.inbound.output_device or default_sink
+        output = _matching_device(output_query, sinks + output_devices) or output_query
+        if cfg.inbound.input_device and not _matching_device(
+            cfg.inbound.input_device, input_devices + sources
+        ):
+            rows.append(
+                _check(
+                    "inbound input routing",
+                    False,
+                    f"{cfg.inbound.input_device!r} did not match an available input/monitor",
+                    warn=True,
+                )
+            )
+        if cfg.inbound.output_device and not _matching_device(
+            cfg.inbound.output_device, output_devices + sinks
+        ):
+            rows.append(
+                _check(
+                    "inbound output routing",
+                    False,
+                    f"{cfg.inbound.output_device!r} did not match an available output",
+                    warn=True,
+                )
+            )
+
+        if source and source.lower().endswith(".monitor"):
+            monitored_sink = source[: -len(".monitor")]
+            if output and (
+                monitored_sink.lower() == output.lower()
+                or monitored_sink.lower() in output.lower()
+                or output.lower() in monitored_sink.lower()
+            ):
+                rows.append(
+                    _check(
+                        "inbound feedback loop",
+                        False,
+                        f"monitor {source!r} and playback {output!r} use the same sink; select headphones on a different sink",
+                        warn=True,
+                    )
+                )
+            elif output:
+                rows.append(
+                    _check(
+                        "inbound feedback loop",
+                        True,
+                        f"monitor {source!r} and playback {output!r} use different sinks",
+                    )
+                )
+            else:
+                rows.append(
+                    _check(
+                        "inbound feedback loop",
+                        False,
+                        "could not resolve playback sink; set inbound.output_device to a separate headphone sink",
+                        warn=True,
+                    )
+                )
+        elif source:
+            rows.append(
+                _check(
+                    "inbound feedback loop",
+                    True,
+                    f"input {source!r} is not a recognized sink monitor",
+                )
+            )
+        else:
+            rows.append(
+                _check(
+                    "inbound feedback loop",
+                    False,
+                    "could not determine the monitored source; set inbound.input_device and inbound.output_device",
+                    warn=True,
+                )
+            )
+    return rows
+
+
 def _doctor_checks(cfg: Config) -> list[tuple[str, str, str]]:
     from .audio.io import pactl_sinks, pactl_sources
 
@@ -462,11 +602,23 @@ def _doctor_checks(cfg: Config) -> list[tuple[str, str, str]]:
     for name, ok, msg in verify_models():
         rows.append(_check(f"model:{name}", ok, msg, warn=not ok))
 
+    sinks: list[str] = []
+    sources: list[str] = []
+    default_sink = None
     if shutil.which("pactl"):
         info = subprocess.run(["pactl", "info"], check=False, capture_output=True, text=True)
         rows.append(_check("pulse/pw-pulse", info.returncode == 0,
                            (info.stdout.splitlines() or ["no output"])[0] if info.returncode == 0 else "not reachable"))
         sinks, sources = pactl_sinks(), pactl_sources()
+        if info.returncode == 0:
+            default_sink = next(
+                (
+                    line.partition(":")[2].strip()
+                    for line in info.stdout.splitlines()
+                    if line.lower().startswith("default sink:")
+                ),
+                None,
+            )
         rows.append(_check("AI_Virtual_Mic sink", any("AI_Virtual_Mic" in s for s in sinks),
                            ", ".join(sinks) or "none", warn=True))
         rows.append(_check("AI_Clean_Mic source", any("AI_Clean_Mic" in s for s in sources),
@@ -474,15 +626,32 @@ def _doctor_checks(cfg: Config) -> list[tuple[str, str, str]]:
     else:
         rows.append(_check("pactl", False, "not installed", warn=True))
 
+    input_devices: list[str] = []
+    output_devices: list[str] = []
+    default_input = None
     try:
         import sounddevice as sd
 
         devs = sd.query_devices()
-        ins = sum(1 for d in devs if d["max_input_channels"] > 0)
-        outs = sum(1 for d in devs if d["max_output_channels"] > 0)
+        input_devices = [str(d["name"]) for d in devs if d["max_input_channels"] > 0]
+        output_devices = [str(d["name"]) for d in devs if d["max_output_channels"] > 0]
+        ins, outs = len(input_devices), len(output_devices)
         rows.append(_check("portaudio devices", ins > 0 and outs > 0, f"{ins} input / {outs} output", warn=True))
+        if ins:
+            default_input = str(sd.query_devices(kind="input")["name"])
     except Exception as exc:  # noqa: BLE001
         rows.append(_check("portaudio devices", False, str(exc), warn=True))
+    rows.extend(
+        _routing_checks(
+            cfg,
+            sinks=sinks,
+            sources=sources,
+            input_devices=input_devices,
+            output_devices=output_devices,
+            default_sink=default_sink,
+            default_input=default_input,
+        )
+    )
     return rows
 
 

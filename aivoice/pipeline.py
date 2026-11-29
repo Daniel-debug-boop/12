@@ -122,7 +122,7 @@ class Pipeline:
         self.transcriber.warmup()
         if self.cfg.tts.enabled and self.cfg.tts.backend != "none":
             self.synthesizer.load()
-            self.synthesizer.warmup()
+            self.synthesizer.warmup(profile=self.cfg.runtime.profile)
         if load_llm and self.cfg.llm.enabled and self.cfg.runtime.mode != "passthrough":
             self.rewriter.load()
             self.rewriter.warmup()
@@ -204,6 +204,7 @@ class Pipeline:
         if self.player is not None:
             self.player.close()
             self.player = None
+        self.synthesizer.close()
         self.cue.close()
         log.info("pipeline stopped")
         if self.metrics.names():
@@ -679,7 +680,7 @@ class Pipeline:
     def say(self, text: str, *, output_wav: str | Path | None = None) -> None:
         """Speak text into the virtual mic (or a WAV). Used by `aivoice say`."""
         self.synthesizer.load()
-        self.synthesizer.warmup()
+        self.synthesizer.warmup(profile=self.cfg.runtime.profile)
         player = open_player(self.cfg.audio, wav_path=output_wav, samplerate=self.cfg.tts.sample_rate)
         try:
             for audio, sr in self.synthesizer.synthesize_chunks(

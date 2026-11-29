@@ -4,8 +4,8 @@
 #
 # Piper remains the default. On systems with at least four available CPU cores,
 # longer or emphatically punctuated clauses can use OpenVoice. Discord/game
-# profiles always stay on Piper. OpenVoice runs in a subprocess because it
-# requires torch, which AIVoice deliberately keeps out of the core install.
+# profiles always stay on Piper. The worker starts once during warmup (on
+# eligible CPUs) and keeps OpenVoice loaded; torch remains optional.
 #
 # One-time setup (see examples/cloner_openvoice2.py for details):
 #   pip install -v git+https://github.com/myshell-ai/OpenVoice
@@ -21,12 +21,10 @@ tts:
   lang: en-us
   expressive_min_cores: 4
   expressive_min_chars: 80
-  expressive_command:
+  expressive_worker_command:
+    - "{python}"
     - examples/cloner_openvoice2.py
-    - --text
-    - "{text}"
-    - --out
-    - "{out}"
+    - --serve
     - --ref
     - "{ref}"
     - --cache

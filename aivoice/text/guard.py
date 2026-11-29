@@ -43,6 +43,12 @@ _AGREEMENT = [
     re.compile(r"\b(?:he|she|it)\s+(?:are|am|were|have)\b", re.IGNORECASE),
     re.compile(r"\b(?:they|we|you)\s+(?:is|am|was|has)\b", re.IGNORECASE),
     re.compile(r"\b(?:a|an)\s+(?:a|an)\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:my|your|his|her|the|this|that)\s+"
+        r"(?:brother|sister|mother|father|friend|teacher|student|boss|manager|"
+        r"doctor|child|dog|cat|company|team|person)\s+(?:go|do|have|are|were)\b",
+        re.IGNORECASE,
+    ),
 ]
 _DANGLING = re.compile(r"\b(?:and|but|or|because|so|that|which|to|of|for|with|the|a|an)\s*[.!?]?$", re.IGNORECASE)
 _BAD_PUNCT = re.compile(r"[,.!?]{2,}")

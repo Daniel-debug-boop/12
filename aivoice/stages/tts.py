@@ -14,12 +14,15 @@ headroom is available, while Piper remains the default low-latency path.
 from __future__ import annotations
 
 import io
+import json
 import logging
 import math
 import os
 import re
+import select
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -36,7 +39,7 @@ log = logging.getLogger(__name__)
 
 _FADE_S = 0.006
 _EXPRESSIVE_CUE = re.compile(r"!+|\?{2,}|\.{3,}|…")
-_LOW_LATENCY_PROFILES = {"low_latency", "discord", "game"}
+_LOW_LATENCY_PROFILES = {"low_latency", "fast_call", "discord", "game"}
 
 
 @lru_cache(maxsize=1)
@@ -92,6 +95,8 @@ class Synthesizer:
         self._piper = None
         self._piper_sr = cfg.sample_rate
         self._lock = threading.Lock()
+        self._worker_lock = threading.Lock()
+        self._expressive_worker = None
         self._sr = cfg.sample_rate
 
     # ------------------------------------------------------------------ #
@@ -180,12 +185,15 @@ class Synthesizer:
             model.name, threads, (time.perf_counter() - t0) * 1000,
         )
 
-    def warmup(self) -> None:
+    def warmup(self, *, profile: str = "balanced") -> None:
         if self.backend in ("none", "command"):
             return
         self.load()
+        if self._can_use_expressive_backend(profile) and self.cfg.expressive_worker_command:
+            with self._worker_lock:
+                self._ensure_expressive_worker()
         try:
-            self.synthesize("Hi.")
+            self.synthesize("Hi.", profile=profile)
         except Exception as exc:  # noqa: BLE001
             log.warning("TTS warmup failed: %s", exc)
 
@@ -203,6 +211,8 @@ class Synthesizer:
         if self.backend == "piper":
             if self._use_expressive_backend(text, profile):
                 log.debug("routing expressive TTS text through configured command backend")
+                if self.cfg.expressive_worker_command:
+                    return self._expressive_worker_synthesize(text)
                 return self._command(text, command=self.cfg.expressive_command)
             return self._piper_synthesize(text, profile=profile)
         self.load()
@@ -238,16 +248,145 @@ class Synthesizer:
         return out
 
     def _use_expressive_backend(self, text: str, profile: str) -> bool:
-        if (
-            not self.cfg.expressive_command
-            or profile.lower() in _LOW_LATENCY_PROFILES
-            or available_cpu_count() < self.cfg.expressive_min_cores
-        ):
+        if not self._can_use_expressive_backend(profile):
             return False
         return (
             len(text) >= self.cfg.expressive_min_chars
             or _EXPRESSIVE_CUE.search(text) is not None
         )
+
+    def _can_use_expressive_backend(self, profile: str) -> bool:
+        return (
+            bool(self.cfg.expressive_worker_command or self.cfg.expressive_command)
+            and profile.lower() not in _LOW_LATENCY_PROFILES
+            and available_cpu_count() >= self.cfg.expressive_min_cores
+        )
+
+    def _ensure_expressive_worker(self) -> None:
+        worker = self._expressive_worker
+        if worker is not None and worker.poll() is None:
+            return
+        self._stop_expressive_worker()
+        command = self.cfg.expressive_worker_command
+        if not command:
+            raise StageError("expressive worker is not configured")
+        values = {
+            "python": sys.executable,
+            "text": "",
+            "out": "",
+            "ref": str(self._path(self.cfg.voice_ref)),
+            "cache": str(self._path(self.cfg.embedding_cache)),
+            "lang": self.cfg.lang,
+            "voice": self.cfg.voice,
+        }
+        try:
+            argv = [str(part).format(**values) for part in command]
+        except (KeyError, IndexError) as exc:
+            raise StageError(f"bad tts.expressive_worker_command template: {exc}") from exc
+        try:
+            self._expressive_worker = subprocess.Popen(
+                argv,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+            )
+        except OSError as exc:
+            raise StageError(f"expressive TTS worker failed to start: {exc}") from exc
+        log.info("starting persistent expressive TTS worker")
+        try:
+            ready = self._read_expressive_worker_line()
+        except StageError:
+            self._stop_expressive_worker()
+            raise
+        if ready.get("ready") is not True:
+            self._stop_expressive_worker()
+            raise StageError(f"expressive TTS worker failed to initialize: {ready}")
+        log.info("persistent expressive TTS worker ready")
+
+    def _read_expressive_worker_line(self) -> dict:
+        worker = self._expressive_worker
+        if worker is None or worker.stdout is None:
+            raise StageError("expressive TTS worker has no response stream")
+        ready, _, _ = select.select(
+            [worker.stdout], [], [], float(self.cfg.command_timeout_s)
+        )
+        if not ready:
+            raise StageError(
+                f"expressive TTS worker timed out after {self.cfg.command_timeout_s:.1f}s"
+            )
+        line = worker.stdout.readline()
+        if not line:
+            raise StageError(
+                f"expressive TTS worker exited unexpectedly (code {worker.poll()})"
+            )
+        try:
+            response = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise StageError("expressive TTS worker returned invalid JSON") from exc
+        if not isinstance(response, dict):
+            raise StageError("expressive TTS worker returned an invalid response")
+        return response
+
+    def _expressive_worker_synthesize(self, text: str) -> tuple[np.ndarray, int]:
+        import soundfile as sf
+
+        with self._worker_lock:
+            self._ensure_expressive_worker()
+            worker = self._expressive_worker
+            if worker is None or worker.stdin is None:
+                raise StageError("expressive TTS worker has no request stream")
+            with tempfile.TemporaryDirectory(prefix="aivoice-tts-worker-") as td:
+                out = Path(td) / "out.wav"
+                try:
+                    worker.stdin.write(json.dumps({"text": text, "out": str(out)}) + "\n")
+                    worker.stdin.flush()
+                except (BrokenPipeError, OSError) as exc:
+                    self._stop_expressive_worker()
+                    raise StageError(f"expressive TTS worker stopped accepting requests: {exc}") from exc
+                try:
+                    response = self._read_expressive_worker_line()
+                except StageError:
+                    self._stop_expressive_worker()
+                    raise
+                if response.get("ok") is not True:
+                    raise StageError(
+                        f"expressive TTS worker failed: {str(response.get('error', 'unknown error'))[:300]}"
+                    )
+                if not out.exists() or out.stat().st_size < 44:
+                    raise StageError("expressive TTS worker produced no audio")
+                data, sr = sf.read(str(out), dtype="float32", always_2d=True)
+        y = postprocess_audio(data.mean(axis=1), int(sr))
+        return y, int(sr)
+
+    def _stop_expressive_worker(self) -> None:
+        worker = self._expressive_worker
+        self._expressive_worker = None
+        if worker is None:
+            return
+        if worker.stdin is not None:
+            try:
+                worker.stdin.close()
+            except OSError:
+                log.debug("expressive TTS worker request stream was already closed")
+        try:
+            worker.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            worker.terminate()
+            try:
+                worker.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                worker.kill()
+                worker.wait()
+        if worker.stdout is not None:
+            try:
+                worker.stdout.close()
+            except OSError:
+                log.debug("expressive TTS worker response stream was already closed")
+
+    def close(self) -> None:
+        with self._worker_lock:
+            self._stop_expressive_worker()
 
     # ------------------------------------------------------------------ #
     def _piper_synthesize(

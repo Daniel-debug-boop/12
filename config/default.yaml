@@ -78,7 +78,8 @@ tts:
   sample_rate: 24000
   max_chars: 240
   first_chunk_min_chars: 12   # speak the first clause early
-  expressive_command: []     # optional OpenVoice/other WAV-producing command
+  expressive_worker_command: [] # optional persistent OpenVoice-style worker
+  expressive_command: []     # optional one-process-per-clause WAV command
   expressive_min_cores: 4    # only route off the Piper fast path with CPU headroom
   expressive_min_chars: 80   # also route emphatic text (e.g. "Really?!") when eligible
 

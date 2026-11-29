@@ -188,6 +188,8 @@ class TtsConfig:
     # can be plugged in without bloating the core install. Tokens are formatted
     # with {text} {out} {ref} {cache} {lang} {voice}.
     command: list[str] = field(default_factory=list)
+    # Optional persistent worker protocol: newline-delimited JSON over stdio.
+    expressive_worker_command: list[str] = field(default_factory=list)
     expressive_command: list[str] = field(default_factory=list)
     expressive_min_cores: int = 4
     expressive_min_chars: int = 80
@@ -292,6 +294,14 @@ class Config:
                 "tts.backend=command requires tts.command",
                 hint='e.g. --set tts.command=["python","clone.py","--text","{text}","--out","{out}","--ref","{ref}"]',
             )
+        if self.tts.expressive_worker_command and self.tts.expressive_command:
+            raise ConfigError(
+                "configure only one of tts.expressive_worker_command or tts.expressive_command"
+            )
+        if (
+            self.tts.expressive_worker_command or self.tts.expressive_command
+        ) and self.tts.backend != "piper":
+            raise ConfigError("expressive routing requires tts.backend=piper")
         if self.tts.expressive_min_cores < 1 or self.tts.expressive_min_chars < 1:
             raise ConfigError("tts expressive routing thresholds must be >= 1")
         if self.runtime.status_cue not in ("terminal", "notify", "both", "none"):
