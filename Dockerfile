@@ -17,9 +17,10 @@
 #     -v aivoice-data:/data \
 #     aivoice
 #
-# Headless (WAV in, TTS WAV out - no audio hardware needed):
+# Headless (WAV in, TTS WAV out - no audio hardware needed). The entrypoint
+# already execs `aivoice`, so pass the subcommand, not the program name:
 #   docker run --rm -v aivoice-data:/data \
-#     aivoice aivoice once /data/in.wav -o /data/out.wav
+#     aivoice once /data/in.wav -o /data/out.wav
 #
 # LICENSING: this image bundles piper-tts (GPL-3.0-or-later) and the Gemma 3
 # weights (Gemma Terms of Use). Distributing the image therefore carries the
@@ -47,6 +48,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 COPY . .
+
+# The entrypoint must live at the path ENTRYPOINT names. `COPY . .` only puts it
+# in /app, so install it explicitly and make it executable.
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh
 
 # Reproducible install: the lock pins the full runtime closure, including the
 # optional GPL TTS engine; --no-deps then installs only the project itself.
@@ -82,5 +88,5 @@ VOLUME ["/data"]
 HEALTHCHECK --interval=60s --timeout=25s --start-period=180s --retries=3 \
     CMD ["aivoice", "doctor", "--json"]
 
-ENTRYPOINT ["/docker-entrypoint.sh"]
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 CMD ["run", "--profile", "fast_call"]

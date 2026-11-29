@@ -446,8 +446,9 @@ docker run --rm -it --device /dev/snd --group-add="$(id -g audio)" \
 # the named volume persists config, speaker references and logs;
 # on the first start the baked-in weights are copied into it once
 
-# headless: WAV in -> processed WAV out (no audio hardware needed)
-docker run --rm -v aivoice-data:/data aivoice aivoice once /data/in.wav -o /data/out.wav
+# headless: WAV in -> processed WAV out (no audio hardware needed).
+# The image entrypoint already execs `aivoice`, so pass the subcommand only.
+docker run --rm -v aivoice-data:/data aivoice once /data/in.wav -o /data/out.wav
 
 # 3) Source tarball
 ./scripts/release.sh && tar xzf dist/aivoice-<ver>.tar.gz && cd aivoice-*
