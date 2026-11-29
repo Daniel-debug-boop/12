@@ -5,6 +5,7 @@ pipeline:
 
 ```bash
 bash scripts/install.sh     # detect prerequisites, install into ~/.local
+bash scripts/install.sh --license-mode mit   # MIT-only: no GPL speech engine
 aivoice setup               # devices + TTS/LLM checks, write the config
 ```
 

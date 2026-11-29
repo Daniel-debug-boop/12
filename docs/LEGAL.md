@@ -19,6 +19,25 @@ that come with processing other people's voices.
 Do not ship a closed-source binary that imports `piper` and claim it is MIT.
 That is the single largest legal exposure in the current codebase.
 
+### Recorded engineering position
+
+The code no longer leaves this implicit. `scripts/install.sh` records the mode it
+installed (`license_mode` in `share/aivoice/install.json`), `aivoice license` and
+the `licensing` row of `aivoice doctor` report which obligation the running
+binary actually carries, and the two dependency sets are reviewable side by
+side:
+
+| Mode | Install command | Lock file | Engine |
+|---|---|---|---|
+| `gpl` (default, option A) | `bash scripts/install.sh` | `requirements.lock` | `piper-tts` (pinned) |
+| `mit` (option C) | `bash scripts/install.sh --license-mode mit` | `requirements-core.lock` | none; use `--set tts.backend=kokoro` |
+
+The default is option A because the default engine and voice already ship that
+way; the MIT-only path exists so option C is one flag, not a port. **Confirming
+which option the shipped product uses is still the owner's decision** -- the
+engineering side is now unambiguous either way. Option B (process isolation)
+is not implemented: it needs counsel sign-off before code is worth writing.
+
 ## 2. Gemma 3 obligations (if you ship the LLM)
 
 The bundled Gemma 3 model is **not** Apache-2.0 (Gemma 4 is). Under the Gemma

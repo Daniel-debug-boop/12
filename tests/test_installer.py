@@ -125,6 +125,30 @@ def test_uninstall_ignores_missing_prerequisites(tmp_path: Path) -> None:
     assert not (prefix / "bin" / "aivoice").exists()
 
 
+def test_mit_license_mode_avoids_the_gpl_engine(tmp_path: Path) -> None:
+    result = _run(
+        "--dry-run", "--simulate", "--license-mode", "mit", "--prefix", str(tmp_path / "p")
+    )
+    assert result.returncode == 0, result.stderr
+    assert "requirements-core.lock" in result.stdout
+    assert "Piper engine" in result.stdout
+
+
+def test_gpl_license_mode_installs_the_pinned_engine(tmp_path: Path) -> None:
+    result = _run(
+        "--dry-run", "--simulate", "--license-mode", "gpl", "--prefix", str(tmp_path / "p")
+    )
+    assert result.returncode == 0, result.stderr
+    assert "requirements.lock" in result.stdout
+    assert "includes the pinned Piper engine" in result.stdout
+
+
+def test_unknown_license_mode_is_rejected() -> None:
+    result = _run("--license-mode", "proprietary")
+    assert result.returncode == 2
+    assert "--license-mode" in result.stderr
+
+
 def test_unknown_option_is_rejected() -> None:
     result = _run("--definitely-not-an-option")
     assert result.returncode == 2

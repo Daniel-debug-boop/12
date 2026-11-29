@@ -6,6 +6,8 @@
 #   bash scripts/install.sh --dry-run
 #   bash scripts/install.sh --uninstall  # remove the install (data root is kept)
 #
+#   bash scripts/install.sh --license-mode mit   # no GPL engine (see docs/LEGAL.md)
+#
 # It installs into $PREFIX (default ~/.local) with a private virtualenv, so no
 # sudo is needed for the Python part. System packages cannot be installed
 # without root; when something is missing the script prints the exact command
@@ -21,6 +23,7 @@ VENV="${AIVOICE_VENV:-}"
 VENV_EXPLICIT=0
 PYTHON_BIN="${AIVOICE_PYTHON:-}"
 SIMULATE=0; CHECK_ONLY=0; DRY_RUN=0; SKIP_SYSTEM=0; SKIP_DEPS=0; WITH_PIPER=1; ASSUME_YES=0
+LICENSE_MODE=auto
 UNINSTALL=0
 MISSING=0
 MISSING_LIST=()
@@ -39,9 +42,11 @@ while [[ $# -gt 0 ]]; do
     --skip-system-deps)   SKIP_SYSTEM=1 ;;
     --skip-deps)          SKIP_DEPS=1 ;;
     --no-piper)           WITH_PIPER=0 ;;
+    --license-mode)       LICENSE_MODE="${2:?--license-mode needs gpl|mit|auto}"; shift ;;
+    --license-mode=*)     LICENSE_MODE="${1#*=}" ;;
     --yes|-y)             ASSUME_YES=1 ;;
     --uninstall)          UNINSTALL=1 ;;
-    -h|--help)            sed -n '2,17p' "$0"; exit 0 ;;
+    -h|--help)            sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "install.sh: unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -51,6 +56,18 @@ done
 if [[ $VENV_EXPLICIT -eq 0 ]]; then
   VENV="$PREFIX/lib/aivoice/venv"
 fi
+
+# The licence mode decides whether the GPL engine is installed at all. It is a
+# property of the dependency set, so it is chosen here and recorded in the
+# install manifest instead of being left to a README paragraph.
+case "$LICENSE_MODE" in
+  auto) ;;
+  gpl)  WITH_PIPER=1 ;;
+  mit)  WITH_PIPER=0 ;;
+  *) echo "install.sh: --license-mode must be gpl, mit or auto (got: $LICENSE_MODE)" >&2
+     exit 2 ;;
+esac
+if [[ $WITH_PIPER -eq 1 ]]; then LICENSE_MODE=gpl; else LICENSE_MODE=mit; fi
 
 info() { printf '\033[32m==>\033[0m %s\n' "$*"; }
 
@@ -172,7 +189,7 @@ if [[ $DRY_RUN -eq 1 ]]; then
   if [[ $SKIP_DEPS -eq 1 ]]; then
     info "would skip the dependency install (--skip-deps)"
   elif [[ $WITH_PIPER -eq 0 ]]; then
-    info "would pip install -r $ROOT/requirements.lock (Piper engine filtered out)"
+    info "would pip install -r $ROOT/requirements-core.lock (MIT-only: no Piper engine)"
   else
     info "would pip install -r $ROOT/requirements.lock (includes the pinned Piper engine)"
   fi
@@ -195,9 +212,13 @@ if [[ $SKIP_DEPS -eq 0 ]]; then
   info "installing the pinned runtime (requirements.lock)"
   LOCK="$ROOT/requirements.lock"
   if [[ $WITH_PIPER -eq 0 ]]; then
-    LOCK="$VENV/requirements-nopiper.lock"
-    grep -vi '^piper-tts==' "$ROOT/requirements.lock" > "$LOCK"
-    warn "installing without the Piper engine (--no-piper)"
+    if [[ -f "$ROOT/requirements-core.lock" ]]; then
+      LOCK="$ROOT/requirements-core.lock"
+    else
+      LOCK="$VENV/requirements-core.lock"
+      grep -vi '^piper-tts==' "$ROOT/requirements.lock" > "$LOCK"
+    fi
+    warn "installing without the GPL Piper engine (--license-mode mit)"
   fi
   # The lock already pins the TTS engine (and everything else). Installing the
   # range file afterwards would silently upgrade past the pin, so it is not
@@ -227,12 +248,21 @@ cat > "$PREFIX/share/aivoice/install.json" <<MANIFEST
   "launcher": "$BIN/aivoice",
   "source": "$ROOT",
   "piper": $([[ $WITH_PIPER -eq 1 ]] && echo true || echo false),
+  "license_mode": "$LICENSE_MODE",
   "simulated_prereqs": $([[ $SIMULATE -eq 1 ]] && echo true || echo false)
 }
 MANIFEST
 
 info "verifying the installation"
 "$VENV/bin/aivoice" --version || die "installed CLI does not run"
+
+if [[ $WITH_PIPER -eq 1 ]]; then
+  warn "licensing: this install links piper-tts (GPL-3.0-or-later), so the combined"
+  warn "           work is GPL: you may distribute it only with corresponding source."
+  warn "           MIT-only install: bash scripts/install.sh --license-mode mit"
+else
+  info "licensing: MIT-only dependency set (no GPL engine); model terms still apply"
+fi
 
 cat <<EOF
 

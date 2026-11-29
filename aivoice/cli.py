@@ -144,6 +144,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.add_argument("-o", "--output", default=None, help="output .zip path")
 
+    lic = sub.add_parser(
+        "license", parents=[common], help="report the licence obligations of this install"
+    )
+    lic.add_argument("--json", action="store_true", help="machine-readable summary")
+
     su = sub.add_parser("setup", parents=[common], help="first-run setup wizard")
     su.add_argument(
         "--simulate",
@@ -456,6 +461,18 @@ def cmd_download(args) -> int:
 def cmd_config(args) -> int:
     cfg = _cfg(args)
     print(dump_config(cfg), end="")
+    return 0
+
+
+def cmd_license(args) -> int:
+    """Report which licence obligations the installed dependency set carries."""
+    from .licensing import describe, detect
+
+    position = detect()
+    if args.json:
+        print(json.dumps(position.as_dict(), indent=2))
+    else:
+        print(describe(position))
     return 0
 
 
@@ -784,6 +801,17 @@ def _doctor_checks(cfg: Config) -> list[tuple[str, str, str]]:
     py = sys.version_info
     rows.append(_check("python", py >= (3, 10), f"{py.major}.{py.minor}.{py.micro}"))
     rows.append(_check("platform", True, f"{platform.system()} {platform.machine()}, {os.cpu_count()} cpus"))
+    from .licensing import detect
+
+    position = detect()
+    rows.append(
+        _check(
+            "licensing",
+            not position.combined_work,
+            position.label,
+            warn=position.combined_work,
+        )
+    )
 
     llm_requested = cfg.llm.enabled and cfg.runtime.mode != "passthrough"
     for label, mod in _checked_python_packages(cfg).items():
@@ -1165,7 +1193,7 @@ def main(argv: list[str] | None = None) -> int:
         "doctor": cmd_doctor, "devices": cmd_devices, "route": cmd_route,
         "profile": cmd_profile, "packs": cmd_packs, "download": cmd_download,
         "config": cmd_config, "glossary": cmd_glossary, "support": cmd_support,
-        "setup": cmd_setup, "consent": cmd_consent,
+        "setup": cmd_setup, "consent": cmd_consent, "license": cmd_license,
     }
     try:
         return handlers[args.cmd](args)
