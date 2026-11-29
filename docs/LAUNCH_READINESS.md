@@ -1,6 +1,6 @@
 # Launch readiness: ranked follow-ups for a commercial release
 
-Status as of commit `a89cf7d` (CI run #7 green). Every item below was checked
+Status as of the current `main` (release pipeline proven at `a89cf7d`, CI #7/#8 green). Every item below was checked
 against this tree before it was written down; the evidence line names the file,
 command or CI job that shows the gap. Items that turned out to be already
 handled are listed under [Verified as not gaps](#verified-as-not-gaps) instead of
@@ -18,6 +18,13 @@ listed as follow-ups:
 - **Uninstall path** — `scripts/install.sh --uninstall` removes the launcher,
   manifest and private venv and leaves the data root alone. Covered by
   `tests/test_installer.py::test_uninstall_*` (3 tests).
+- **Project identity is stated** — `README.md` now says the repository is
+  KlangPipe while the product, distribution and CLI are AIVoice (`aivoice`).
+  Renaming the distribution is left to the owner (item 16).
+- **The live-call tuning surface is documented** — `docs/TROUBLESHOOTING.md` §13
+  maps each rough edge (sentences cut off, choppy pacing, timbre-worker CPU
+  spikes) to the exact config key and default, and states that the defaults are
+  not field-tuned. Empirically validating them is item 7.
 - **Filesystem errors no longer traceback** — `aivoice support` in an unwritable
   root used to die with a raw `PermissionError`. `aivoice/cli.py:main` now
   catches `OSError`, prints one error line plus a hint, and keeps the traceback
@@ -126,7 +133,28 @@ unsellable.
 **Size:** medium (synthetic WAV fixture + threshold job). **Blocked on:** owner
 choosing the acceptable budget.
 
-### 7. Upgrade path and config schema migration — agent-actionable
+### 7. Validate the live-call tuning defaults on a real call — blocked on hardware
+
+**What:** VAD endpointing (`vad.min_silence_ms=350`, `threshold=0.5`,
+`hysteresis=0.15`), clause pacing (`tts.first_chunk_min_chars=12`,
+`tts.max_chars=240`) and the optional speaker-timbre worker thresholds
+(`tts.expressive_min_cores=4`, `tts.expressive_min_chars=80`).
+
+**Why it matters:** natural speech is where cut-off sentences, choppy pacing and
+CPU spikes appear. These defaults decide whether a call feels usable, which is
+the thing a buyer judges in the first five minutes.
+
+**Evidence:** the values live in `aivoice/config.py` (`VadConfig`,
+`InboundConfig`, `TtsConfig`) and are reachable with
+`aivoice run --set vad.min_silence_ms=250` (all 11 keys verified to resolve).
+There is no recorded session, benchmark or CI check that exercises them;
+`docs/TROUBLESHOOTING.md` §13 now documents the surface and says explicitly that
+the defaults are not field-tuned.
+
+**Size:** small (one call plus a few threshold changes). **Blocked on:** real
+audio hardware and the owner's time - CI and this VM have no microphone.
+
+### 8. Upgrade path and config schema migration — agent-actionable
 
 **What:** a version stamp in the config plus a migration step, and a documented
 "upgrade" command (`aivoice upgrade` or a documented re-run of the installer).
@@ -142,7 +170,7 @@ reinstalls `requirements.lock` and the project but performs no config migration.
 
 **Size:** small-medium. No owner decision.
 
-### 8. Commercial entitlement / licensing enforcement — owner business model
+### 9. Commercial entitlement / licensing enforcement — owner business model
 
 **What:** how a paid licence is expressed and checked (licence key, offline
 entitlement file, or honour-system EULA), and what happens when it expires.
@@ -157,7 +185,7 @@ CLI checks a licence.
 **Size:** medium. **Blocked on:** owner pricing/business model (also item 6's
 latency budget and the free/paid split).
 
-### 9. Native packages: `.deb`, AppImage, Flatpak, Homebrew — owner channel choice
+### 10. Native packages: `.deb`, AppImage, Flatpak, Homebrew — owner channel choice
 
 **What:** distribution beyond `scripts/install.sh`.
 
@@ -172,7 +200,7 @@ distro package, AppImage or Flatpak yet**".
 **Size:** medium-large per channel. **Blocked on:** owner channel priority
 (and item 1, since packaging redistributes Piper).
 
-### 10. Metrics export for support and SLAs — agent-actionable
+### 11. Metrics export for support and SLAs — agent-actionable
 
 **What:** optional Prometheus/OpenTelemetry export alongside the existing JSONL
 sink.
@@ -185,7 +213,7 @@ keeps in-memory percentiles; `grep -n "prometheus\|otlp"` finds nothing.
 
 **Size:** small-medium. No owner decision.
 
-### 11. Model licence acceptance in the download flow — owner legal, small engineering
+### 12. Model licence acceptance in the download flow — owner legal, small engineering
 
 **What:** an explicit acceptance step (and recorded acknowledgment) for the Gemma
 weights, which carry their own terms, before `aivoice download` fetches them.
@@ -200,7 +228,7 @@ the Gemma obligations.
 
 **Size:** small. **Blocked on:** owner legal wording.
 
-### 12. Single-instance guard — agent-actionable
+### 13. Single-instance guard — agent-actionable
 
 **What:** refuse (or coordinate) a second `aivoice run` against the same data
 root.
@@ -214,7 +242,7 @@ returns nothing.
 
 **Size:** small. No owner decision.
 
-### 13. Catch unexpected internal errors — agent-actionable
+### 14. Catch unexpected internal errors — agent-actionable
 
 **What:** after this pass, `OSError` is friendly; other unexpected exceptions
 still print a traceback.
@@ -228,7 +256,7 @@ and (new) `OSError` only.
 
 **Size:** small. No owner decision.
 
-### 14. CI platform matrix — agent-actionable
+### 15. CI platform matrix — agent-actionable
 
 **What:** at least a macOS (and, if item 5 proceeds, Windows) runner executing
 the non-audio tests and the wheel install.
@@ -240,6 +268,25 @@ wheel on macOS would be found by the customer.
 `runs-on: ubuntu-latest`.
 
 **Size:** small (matrix entry; audio-dependent tests stay Linux-only).
+
+### 16. Unify the KlangPipe / AIVoice naming — owner (brand)
+
+**What:** the repository is `KlangPipe`, the product and CLI are `AIVoice` /
+`aivoice`, and the only published release is tagged `AIVoice v1.0.0`.
+
+**Why it matters:** search, PyPI listings and support pages show three names;
+buyers and reviewers cannot tell whether KlangPipe and AIVoice are the same
+product. Renaming the Python distribution after a release is disruptive, so it is
+a decision, not a cleanup.
+
+**Evidence:** repository URL `github.com/Daniel-debug-boop/KlangPipe` vs
+`README.md:1` (`# AIVoice: ...`) and `pyproject.toml` `name = "aivoice"`; the
+remote tag list contains only `v1.0.0`. `README.md` now carries an identity note
+("repository is KlangPipe; product is AIVoice"), but no unification was chosen.
+
+**Size:** small decision, medium execution (a distribution rename breaks
+existing installs and the release workflow's version check). **Blocked on:**
+owner brand decision.
 
 ## Verified as not gaps
 

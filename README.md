@@ -5,6 +5,10 @@ corrected or translated speech to a virtual microphone. It works with Zoom,
 Discord, Google Meet, Waydroid, browser calls and other applications that accept
 a microphone input.
 
+> **Project identity:** the repository is **KlangPipe**; the product, Python
+> distribution and CLI are **AIVoice** (`aivoice`). The console command, the
+> `aivoice` package and the `AIVoice` name in the docs all refer to this project.
+
 **Pipeline:** microphone capture → denoising → speech recognition → optional
 text correction or translation → speech synthesis → virtual microphone.
 

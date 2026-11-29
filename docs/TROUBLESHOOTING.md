@@ -383,3 +383,34 @@ aivoice --version
 If it says "no such command", the entry point may be mis-configured in
 `pyproject.toml` — the `aivoice.cli:main` function must be registered under
 `[project.scripts]`.
+
+## 13. Tuning for natural speech in a live call
+
+These rough edges only appear when you speak normally into a real call. Every
+knob below is a real config field (`aivoice config` prints the effective
+values); none of them is guessed at runtime. Override one for a single run with
+`--set key=value`:
+
+```bash
+aivoice run --profile fast_call --set vad.min_silence_ms=250
+```
+
+| Symptom while speaking | Knob | Default | Effect |
+|---|---|---|---|
+| Sentences get cut off before you finish, or long pauses split them | `vad.min_silence_ms` | `350` | Silence needed to end an utterance; raise for slow speakers, lower for snappy replies |
+| Background noise keeps the mic "open" | `vad.threshold` / `vad.hysteresis` | `0.5` / `0.15` | Raising the threshold makes speech detection stricter; hysteresis is the dead-band that stops chatter |
+| Very short replies are dropped | `vad.min_speech_ms` | `250` | Minimum voiced audio before an utterance counts |
+| The first word of a reply gets clipped | `vad.pre_roll_ms` | `300` | Audio kept before speech onset |
+| Very long monologues never get translated | `vad.max_utterance_s` | `20.0` | Hard cap; the utterance is flushed at the limit |
+| Inbound (monitor) translation keeps splitting itself | `inbound.min_silence_ms` | `300` | Independent endpointing for the monitored stream |
+| Audio starts late, or sounds choppy mid-sentence | `tts.first_chunk_min_chars` / `tts.max_chars` | `12` / `240` | Smaller first chunk starts speaking sooner; `max_chars` bounds synthesis quality |
+| CPU spikes and latency jumps on longer sentences | `tts.expressive_min_cores` / `tts.expressive_min_chars` | `4` / `80` | The optional speaker-timbre worker only runs on speech above both thresholds; raise `min_chars` to keep it off mid-call |
+
+Push-to-talk ignores `vad.min_silence_ms` entirely — release finalises the
+utterance immediately, which is the right choice when endpointing feels wrong.
+
+**Status of the defaults:** they are engineering starting points, not
+field-tuned values. This repository has no recorded live-call session that
+validates them, so treat the table as the tuning surface, not as recommended
+settings. If endpointing misbehaves, note the timestamp from the log under
+`logs/` and attach `aivoice support` output before changing numbers.

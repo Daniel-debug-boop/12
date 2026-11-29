@@ -52,6 +52,12 @@ All notable changes are recorded here. The format follows
 - Ctrl-D (or Ctrl-C) at the `aivoice consent grant` prompt now refuses with
   `consent not recorded` and exit `1`; it used to raise `EOFError` and print a
   traceback.
+- The README states the project identity: the repository is KlangPipe, the
+  product and CLI are AIVoice (`aivoice`). Unifying the names is a separate
+  decision.
+- `docs/TROUBLESHOOTING.md` §13 documents the live-call tuning knobs (VAD
+  endpointing, inbound endpointing, clause pacing, speaker-timbre worker
+  thresholds) with their defaults and the symptom each one fixes.
 - `scripts/install.sh --uninstall` removes the launcher, manifest and private
   venv, leaving the data root (config, models, consent records) untouched.
 - Filesystem errors (permission denied, read-only data root) are reported as a
