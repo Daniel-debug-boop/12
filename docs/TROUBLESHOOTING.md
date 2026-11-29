@@ -40,6 +40,64 @@ the `pactl` scripts do not map onto Windows. If you only need the models to run
 elsewhere, copy the `models/` directory (see Data root below) — the checksums
 are what matter, not the path.
 
+## First-install preflight
+
+Run the doctor from the same virtual environment you use for AIVoice:
+
+```bash
+source .venv/bin/activate
+aivoice doctor
+aivoice devices
+```
+
+`aivoice doctor` distinguishes missing required models or Python packages from
+optional backends. Its details include the next command for missing model files,
+the LLM source build, unavailable PulseAudio/PipeWire, and configured devices
+that are not present. Warnings do not prevent using another configured profile.
+
+The default installer does not compile `llama-cpp-python`. The fast-call profile
+and denoise-only passthrough need no LLM package:
+
+```bash
+aivoice run --profile fast_call
+aivoice run --mode passthrough
+```
+
+Accurate rewrites need Gemma's model and `llama-cpp-python`; opt into the
+potentially 5–20 minute CPU source build explicitly:
+
+```bash
+./scripts/install_system.sh --with-llm
+aivoice download --only llm
+aivoice doctor
+```
+
+If that build fails, check that Python is 3.10–3.13, CMake and a C++ compiler
+are installed, and enough RAM and disk are available. The install output
+includes the compiler error; fix that error before retrying. Do not retry the
+build just to use fast-call or passthrough.
+
+## Audio server or devices missing
+
+For Linux live audio, first confirm the audio server is reachable, then create
+and inspect the virtual microphone:
+
+```bash
+pactl info
+aivoice devices
+aivoice route on
+aivoice route status
+```
+
+If `pactl` is missing, install `pulseaudio-utils` or `pipewire-pulse`. If it
+cannot connect, start the user's PulseAudio/PipeWire session and retry; running
+the installer as root or under `sudo` cannot access a different user's audio
+session. If a physical mic or speaker is missing from `aivoice devices`,
+reconnect/unmute it, check OS permissions, and inspect
+`pactl list short sources` / `pactl list short sinks`. Select the exact listed
+name with `--input-device` or `--output-device`. The social app should use
+`AI_Clean_Microphone` as its mic while AIVoice writes to `AI_Virtual_Mic`.
+
 ---
 
 ## 1. PulseAudio connection refused
@@ -193,7 +251,8 @@ the `use_mmap` + `use_mlock` overhead.
 
 * Add more threads: `--set llm.n_threads=4`. But the 2-core container only has
   ~13 tok/s regardless — adding threads just yields context-switch overhead.
-* Use `--set llm.enabled=false` for pure transcript passthrough.
+* Use `aivoice run --profile fast_call` to bypass the LLM while retaining STT and
+Piper. Use `aivoice run --mode passthrough` for denoising only (no STT or TTS).
 * Upgrade to a machine with 4+ physical cores or a GPU.
 
 **RTF ~1.1x** — each second of audio takes ~1.1 s of wall-clock time. That is
@@ -267,8 +326,8 @@ aivoice doctor               # verify nothing is broken
 The project requires `>=3.10,<3.14`. On 3.14:
 
 * `llama-cpp-python` prebuilt wheels stop at v0.3.19 (too old for Gemma 3).
-* `kokoro-onnx>=0.4.9` pins `numpy>=2.0.2` which may work, but the project
-  pinning is `numpy>=2.0,<3` which should still be fine.
+* Kokoro is optional; if selected, `kokoro-onnx>=0.4.9` requires `numpy>=2.0.2`,
+  within this project's `numpy>=2.0,<3` range.
 
 **Fix:** Pin to Python 3.12 if you can:
 
@@ -296,6 +355,12 @@ Possible causes:
   Set `denoise.strength: 0.9` for aggressive cleaning.
 * **LLM drops names/numbers:** The glossary is the safety net — check that the
   price/name appears in `config/glossary.json`. If not, add it.
+
+Kokoro is not loaded or downloaded by the default Piper setup. To use it
+explicitly, install `pip install -e '.[kokoro]'`, fetch its 354 MB model bundle
+with `aivoice download --only kokoro`, then set `tts.backend: kokoro`. Piper
+does not fall back to Kokoro when its model or package is missing; `aivoice
+doctor` points to the missing Piper dependency instead.
 
 ---
 

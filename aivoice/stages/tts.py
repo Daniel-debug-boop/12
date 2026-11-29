@@ -127,21 +127,17 @@ class Synthesizer:
                 return
             model = self._path(self.cfg.piper_model_path)
             conf = self._path(self.cfg.piper_config_path)
-            if model.exists() and conf.exists():
-                try:
-                    self._load_piper(model, conf)
-                    return
-                except StageError as exc:
-                    log.warning("Piper unavailable (%s); trying Kokoro", exc)
-            kokoro, voices = self._path(self.cfg.model_path), self._path(self.cfg.voices_path)
-            if kokoro.exists() and voices.exists():
-                log.warning("Piper voice missing (%s); falling back to Kokoro", model.name)
-                self.backend = "kokoro"
-            else:
+            if not model.exists() or not conf.exists():
                 raise ModelMissingError(
                     f"TTS files missing: {model.name} / {conf.name}",
-                    hint="run `aivoice download` or set tts.backend: kokoro",
+                    hint=(
+                        "run `aivoice download --only tts`; Kokoro requires "
+                        "`pip install -e '.[kokoro]'`, `aivoice download --only kokoro`, "
+                        "and explicit `tts.backend: kokoro`"
+                    ),
                 )
+            self._load_piper(model, conf)
+            return
         if self._kokoro is not None:
             return
         model, voices = self._path(self.cfg.model_path), self._path(self.cfg.voices_path)
@@ -167,7 +163,10 @@ class Synthesizer:
             from kokoro_onnx import Kokoro
             from kokoro_onnx.session import resolve_providers
         except ImportError as exc:  # pragma: no cover
-            raise StageError("kokoro-onnx is not installed", hint="pip install -r requirements.txt") from exc
+            raise StageError(
+                "kokoro-onnx is not installed",
+                hint="install the optional backend with `pip install -e '.[kokoro]'`",
+            ) from exc
         t0 = time.perf_counter()
         threads = max(1, int(self.cfg.n_threads or 1))
         opts = ort.SessionOptions()

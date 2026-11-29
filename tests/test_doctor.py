@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from aivoice.cli import _routing_checks
+import json
+from types import SimpleNamespace
+
+from aivoice import cli
+from aivoice.cli import _checked_python_packages, _required_model_groups, _routing_checks
 from aivoice.config import Config
 
 
@@ -60,3 +64,53 @@ def test_doctor_warns_when_assistant_uses_its_own_virtual_mic():
 
     input_check = next(row for row in checks if row[1] == "assistant input routing")
     assert input_check[0] == "warn"
+
+
+def test_doctor_model_checks_follow_the_selected_tts_backend():
+    cfg = Config()
+    assert "tts" in _required_model_groups(cfg)
+    assert "kokoro" not in _required_model_groups(cfg)
+
+    cfg.tts.backend = "kokoro"
+    groups = _required_model_groups(cfg)
+    assert "kokoro" in groups
+    assert "tts" not in groups
+
+
+def test_passthrough_doctor_does_not_require_model_assets():
+    cfg = Config()
+    cfg.runtime.mode = "passthrough"
+
+    assert _required_model_groups(cfg) == set()
+
+
+def test_doctor_checks_only_the_selected_optional_tts_and_stt_packages():
+    cfg = Config()
+    cfg.runtime.mode = "passthrough"
+
+    packages = _checked_python_packages(cfg)
+
+    assert "faster-whisper" not in packages
+    assert "piper-tts" not in packages
+    assert "kokoro-onnx" not in packages
+
+
+def test_doctor_explains_how_to_fix_a_missing_configured_input():
+    cfg = Config()
+    cfg.audio.input_device = "missing microphone"
+
+    checks = _checks(cfg, sinks=[], sources=[], default_sink=None)
+
+    input_check = next(row for row in checks if row[1] == "configured microphone")
+    assert input_check[0] == "warn"
+    assert "aivoice devices" in input_check[2]
+
+
+def test_doctor_json_output_is_valid_json(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_cfg", lambda args: Config())
+    monkeypatch.setattr(cli, "_doctor_checks", lambda cfg: [("warn", "sample", "detail")])
+
+    assert cli.cmd_doctor(SimpleNamespace(json=True)) == 0
+    result = json.loads(capsys.readouterr().out)
+
+    assert result == [{"status": "warn", "check": "sample", "detail": "detail"}]

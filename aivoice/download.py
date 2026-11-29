@@ -1,11 +1,11 @@
 """Resumable, checksum-verified model downloader.
 
-Total footprint (real numbers, not marketing): ~1.31 GB
+Full footprint including optional Kokoro: ~1.31 GB
     Gemma 3 1B Q4_K_M      806 MB
-    Kokoro fp32 + voices   354 MB  (fallback voice)
     Piper voice + config    63 MB  (default, ~10x faster on CPU)
     Whisper tiny            78 MB
     Silero VAD int8        0.6 MB
+    Kokoro fp32 + voices   354 MB  (optional; separate download)
 
 Every file lands atomically (`.part` -> rename) and is verified by size and,
 where the publisher provides one, SHA-256.
@@ -62,14 +62,14 @@ ARTIFACTS: tuple[Artifact, ...] = (
     Artifact("llm", "gemma 3 1b", f"{_HF}/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q4_K_M.gguf",
              "google_gemma-3-1b-it-Q4_K_M.gguf", 806058496,
              "12bf0fff8815d5f73a3c9b586bd8fee8e7b248c935de70dec367679873d0f29d"),
-    # ---- TTS: Kokoro-82M fp32 + voice styles ----
+    # ---- Optional TTS: Kokoro-82M fp32 + voice styles ----
     # fp32 is deliberately the default: on CPUs without VNNI the int8 graph's
     # ConvInteger kernels are ~2x SLOWER than fp32 (measured), and fp32 sounds
     # better. Point tts.model_path at the int8 file if your CPU prefers it.
-    Artifact("tts", "kokoro fp32", f"{_KOKORO}/kokoro-v1.0.onnx",
+    Artifact("kokoro", "kokoro fp32", f"{_KOKORO}/kokoro-v1.0.onnx",
              "kokoro-v1.0.onnx", 325505369,
              "beb0d1848dee9a49da392cc3df26958d46cfa35d321edf434f52949153f0df3a"),
-    Artifact("tts", "kokoro voices", f"{_KOKORO}/voices-v1.0.bin",
+    Artifact("kokoro", "kokoro voices", f"{_KOKORO}/voices-v1.0.bin",
              "voices-v1.0.bin", 28214398,
              "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"),
     # ---- TTS: Piper medium voice (default; RTF ~0.1 on CPU) ----
@@ -203,9 +203,14 @@ def download_all(
     *, only: str | None = None, force: bool = False, verify: bool = False
 ) -> dict:
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    selected = [a for a in ARTIFACTS if only is None or a.group == only]
+    selected = [
+        a for a in ARTIFACTS
+        if a.group == only or (only is None and a.group != "kokoro")
+    ]
     if not selected:
-        raise ModelMissingError(f"unknown group {only!r}", hint="choose stt|vad|llm|tts")
+        raise ModelMissingError(
+            f"unknown group {only!r}", hint="choose stt|vad|llm|tts|kokoro"
+        )
     total = sum(a.size for a in selected)
     print(f"models -> {MODELS_DIR}  ({len(selected)} files, {_human(total)})")
     manifest = _load_manifest()
@@ -224,28 +229,48 @@ def download_all(
     return manifest
 
 
-def verify_models() -> list[tuple[str, bool, str]]:
+def verify_models(groups: set[str] | None = None) -> list[tuple[str, bool, str]]:
     """Return (file, ok, message) for doctor/selftest."""
     out: list[tuple[str, bool, str]] = []
     for art in ARTIFACTS:
+        if groups is not None and art.group not in groups:
+            continue
         dest = MODELS_DIR / art.dest
         if not dest.exists():
-            out.append((art.dest, False, "missing"))
+            out.append(
+                (art.dest, False, f"missing; run `aivoice download --only {art.group}`")
+            )
             continue
         size = dest.stat().st_size
         if size != art.size:
-            out.append((art.dest, False, f"size {size} != {art.size}"))
+            out.append(
+                (
+                    art.dest,
+                    False,
+                    f"size {size} != {art.size}; repair with `aivoice download --only {art.group} --force --verify`",
+                )
+            )
             continue
         if art.sha256:
             got = _sha256(dest)
-            out.append((art.dest, got == art.sha256, "sha256 ok" if got == art.sha256 else "sha256 mismatch"))
+            out.append(
+                (
+                    art.dest,
+                    got == art.sha256,
+                    "sha256 ok"
+                    if got == art.sha256
+                    else f"sha256 mismatch; repair with `aivoice download --only {art.group} --force --verify`",
+                )
+            )
         else:
             out.append((art.dest, True, "size ok"))
     return out
 
 
 def models_present() -> bool:
-    return all((MODELS_DIR / a.dest).exists() for a in ARTIFACTS)
+    return all(
+        (MODELS_DIR / a.dest).exists() for a in ARTIFACTS if a.group != "kokoro"
+    )
 
 
 def disk_free_gb() -> float:

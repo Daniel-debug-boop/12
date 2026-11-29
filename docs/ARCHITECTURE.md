@@ -143,16 +143,18 @@ the binary. `pyrnnoise` is also supported and works with numpy 2.x.
 
 ---
 
-## 7. TTS: Piper by default; fp32 Kokoro as fallback
+## 7. TTS: Piper by default; Kokoro as an explicit optional backend
 
 **Piper medium is the default backend.** Measured on a 2-vCPU container, a
 4.1 s sentence synthesizes in ~0.4 s (RTF ~0.1), roughly 10× faster than Kokoro,
-so synthesis stops being the turn's bottleneck. The downloader fetches the
-63 MB voice (`models/piper/en_US-lessac-medium.onnx`). If that voice or the
-`piper-tts` package is missing, `Synthesizer.load()` falls back to Kokoro and
-logs a warning.
+so synthesis stops being the turn's bottleneck. The default downloader fetches
+the 63 MB voice (`models/piper/en_US-lessac-medium.onnx`). If that voice or the
+`piper-tts` package is missing, startup reports the missing Piper dependency;
+it never silently switches to the slower Kokoro backend.
 
-Kokoro remains available (`tts.backend: kokoro`) for its better voices. On
+Kokoro remains available as an explicit opt-in (`tts.backend: kokoro`) for its
+alternate voices. Install the optional dependency with `pip install -e
+'.[kokoro]'` and download its models using `aivoice download --only kokoro`. On
 this machine (AMD EPYC 7763, AVX2, no VNNI) its graphs measure:
 
 | Graph | One 60-token pass |

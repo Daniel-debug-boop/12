@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # One-shot installer: system packages -> Python 3.12 venv -> deps -> models.
 #
-#   ./scripts/install_system.sh                 # CPU, everything
+#   ./scripts/install_system.sh                 # CPU, default fast-path dependencies
 #   ./scripts/install_system.sh --skip-models   # deps only
-#   ./scripts/install_system.sh --cuda          # build llama.cpp with CUDA
+#   ./scripts/install_system.sh --with-llm      # opt into the llama.cpp source build
+#   ./scripts/install_system.sh --with-llm --cuda
 #
 # Safe to re-run: every step is idempotent.
 set -euo pipefail
@@ -11,13 +12,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-SKIP_APT=0; SKIP_MODELS=0; CUDA=0; PYTHON_BIN=""
+SKIP_APT=0; SKIP_MODELS=0; WITH_LLM=0; CUDA=0; PYTHON_BIN=""
 VENV="$ROOT/.venv"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-apt|--skip-apt) SKIP_APT=1 ;;
     --skip-models)       SKIP_MODELS=1 ;;
+    --with-llm)          WITH_LLM=1 ;;
     --cuda)              CUDA=1 ;;
     --python)            PYTHON_BIN="$2"; shift ;;
     --venv)              VENV="$2"; shift ;;
@@ -32,6 +34,7 @@ if [[ $EUID -ne 0 ]]; then SUDO="sudo"; fi
 info() { echo -e "\033[32m==>\033[0m $*"; }
 warn() { echo -e "\033[33m!!\033[0m $*"; }
 die()  { echo -e "\033[31merror:\033[0m $*" >&2; exit 1; }
+[[ $CUDA -eq 0 || $WITH_LLM -eq 1 ]] || die "--cuda requires --with-llm"
 
 # ---------------------------------------------------------------- system libs
 if [[ $SKIP_APT -eq 0 ]]; then
@@ -83,25 +86,31 @@ info "installing Python dependencies (this pulls ~300 MB)"
 "$VENV/bin/pip" install -q -r "$ROOT/requirements.txt"
 "$VENV/bin/pip" install -q -e "$ROOT"
 
-# llama-cpp-python has no PyPI wheels; build once against the local toolchain.
-if ! "$VENV/bin/python" -c "import llama_cpp" >/dev/null 2>&1; then
-  info "building llama-cpp-python 0.3.38 (5-20 min on CPU; be patient)"
-  CMAKE_ARGS="-DGGML_NATIVE=ON"
-  if [[ $CUDA -eq 1 ]]; then
-    info "CUDA requested: -DGGML_CUDA=on"
-    CMAKE_ARGS="$CMAKE_ARGS -DGGML_CUDA=on"
+# llama-cpp-python has no recent Gemma-compatible PyPI wheel and can take
+# 5-20 minutes to compile on CPU. Keep this optional and explicit.
+if [[ $WITH_LLM -eq 1 ]]; then
+  if ! "$VENV/bin/python" -c "import llama_cpp" >/dev/null 2>&1; then
+    info "building optional llama-cpp-python 0.3.38 (5-20 min on CPU)"
+    CMAKE_ARGS="-DGGML_NATIVE=ON"
+    if [[ $CUDA -eq 1 ]]; then
+      info "CUDA requested: -DGGML_CUDA=on"
+      CMAKE_ARGS="$CMAKE_ARGS -DGGML_CUDA=on"
+    fi
+    export CMAKE_ARGS
+    export MAKEFLAGS="-j$(nproc)"
+    export CMAKE_BUILD_PARALLEL_LEVEL="$(nproc)"
+    if ! "$VENV/bin/pip" install --no-cache-dir "llama-cpp-python==0.3.38"; then
+      warn "optional LLM build failed; use --profile fast_call or --mode passthrough"
+      warn "check CMake, a C++ compiler, available RAM/disk, then retry with --with-llm"
+    fi
   fi
-  export CMAKE_ARGS
-  export MAKEFLAGS="-j$(nproc)"
-  export CMAKE_BUILD_PARALLEL_LEVEL="$(nproc)"
-  if ! "$VENV/bin/pip" install --no-cache-dir "llama-cpp-python==0.3.38"; then
-    warn "llama-cpp-python build failed; the pipeline still works with --set llm.enabled=false"
-  fi
+else
+  info "skipping optional llama-cpp-python source build; use --with-llm for accurate-rewrite"
 fi
 
 # ---------------------------------------------------------------- models
 if [[ $SKIP_MODELS -eq 0 ]]; then
-  info "downloading models (~1.03 GB) into $ROOT/models"
+  info "downloading default models into $ROOT/models (Kokoro is separate and optional)"
   "$VENV/bin/python" -m aivoice download
 else
   info "skipping model download (--skip-models); run: .venv/bin/python -m aivoice download"
@@ -131,7 +140,8 @@ $(info "done")
   activate:   source $VENV/bin/activate
   test:       aivoice selftest
   benchmark:  aivoice bench
-  run:        aivoice run
+  run:       aivoice run --profile fast_call
+  accurate:  ./scripts/install_system.sh --with-llm, then aivoice run --profile accurate_rewrite
   virtual mic: aivoice route status
   apps:       select "AI_Clean_Microphone" as the microphone
 

@@ -85,7 +85,10 @@ class Rewriter:
         except ImportError as exc:
             raise StageError(
                 "llama-cpp-python is not installed",
-                hint="pip install 'llama-cpp-python==0.3.38' (CPU wheel/source build)",
+                hint=(
+                    "run `./scripts/install_system.sh --with-llm` (5-20 min source build), "
+                    "or use `--profile fast_call` to skip LLM correction"
+                ),
             ) from exc
         threads = self.cfg.n_threads or max(1, min(8, os.cpu_count() or 4))
         t0 = time.perf_counter()

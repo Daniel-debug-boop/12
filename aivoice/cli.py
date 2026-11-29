@@ -13,7 +13,7 @@
     aivoice route on|off|status manage the PulseAudio virtual mic
     aivoice profile             detect the active app / latency profile
     aivoice packs list|install|use|remove  language/accent packs
-    aivoice download            fetch the models (~1.24 GB)
+    aivoice download            fetch default models (~0.95 GB; Kokoro is opt-in)
     aivoice config              print effective configuration
     aivoice glossary            inspect the business glossary
 """
@@ -125,7 +125,7 @@ def build_parser() -> argparse.ArgumentParser:
     pk.add_argument("--force", action="store_true")
 
     dl = sub.add_parser("download", parents=[common], help="download the models")
-    dl.add_argument("--only", choices=["stt", "vad", "llm", "tts"], default=None)
+    dl.add_argument("--only", choices=["stt", "vad", "llm", "tts", "kokoro"], default=None)
     dl.add_argument("--force", action="store_true")
     dl.add_argument("--verify", action="store_true")
 
@@ -479,7 +479,7 @@ def _routing_checks(
             _check(
                 "configured microphone",
                 False,
-                f"{cfg.audio.input_device!r} did not match an available input",
+                f"{cfg.audio.input_device!r} did not match an available input; run `aivoice devices` and choose a listed microphone",
                 warn=True,
             )
         )
@@ -490,7 +490,7 @@ def _routing_checks(
             _check(
                 "configured virtual mic",
                 False,
-                f"{cfg.audio.output_device!r} did not match an available output",
+                f"{cfg.audio.output_device!r} did not match an available output; run `aivoice devices` or `aivoice route on`",
                 warn=True,
             )
         )
@@ -509,7 +509,7 @@ def _routing_checks(
                 _check(
                     "inbound input routing",
                     False,
-                    f"{cfg.inbound.input_device!r} did not match an available input/monitor",
+                    f"{cfg.inbound.input_device!r} did not match an available input/monitor; run `aivoice devices`",
                     warn=True,
                 )
             )
@@ -520,7 +520,7 @@ def _routing_checks(
                 _check(
                     "inbound output routing",
                     False,
-                    f"{cfg.inbound.output_device!r} did not match an available output",
+                    f"{cfg.inbound.output_device!r} did not match an available output; run `aivoice devices`",
                     warn=True,
                 )
             )
@@ -577,6 +577,42 @@ def _routing_checks(
     return rows
 
 
+def _required_model_groups(cfg: Config) -> set[str]:
+    groups: set[str] = set()
+    if cfg.runtime.mode != "passthrough":
+        groups.add("stt")
+        if cfg.vad.backend == "silero":
+            groups.add("vad")
+        if cfg.llm.enabled:
+            groups.add("llm")
+    if cfg.runtime.mode != "passthrough" and cfg.tts.enabled:
+        if cfg.tts.backend == "piper":
+            groups.add("tts")
+        elif cfg.tts.backend == "kokoro":
+            groups.add("kokoro")
+    return groups
+
+
+def _checked_python_packages(cfg: Config) -> dict[str, str]:
+    packages = {
+        "numpy": "numpy",
+        "sounddevice": "sounddevice",
+        "soundfile": "soundfile",
+        "soxr": "soxr",
+        "onnxruntime": "onnxruntime",
+        "llama-cpp-python": "llama_cpp",
+        "PyYAML": "yaml",
+    }
+    if cfg.runtime.mode != "passthrough":
+        packages["faster-whisper"] = "faster_whisper"
+    tts_active = cfg.runtime.mode != "passthrough" and cfg.tts.enabled
+    if tts_active and cfg.tts.backend == "piper":
+        packages["piper-tts"] = "piper"
+    if tts_active and cfg.tts.backend == "kokoro":
+        packages["kokoro-onnx"] = "kokoro_onnx"
+    return packages
+
+
 def _doctor_checks(cfg: Config) -> list[tuple[str, str, str]]:
     from .audio.io import pactl_sinks, pactl_sources
 
@@ -585,32 +621,86 @@ def _doctor_checks(cfg: Config) -> list[tuple[str, str, str]]:
     rows.append(_check("python", py >= (3, 10), f"{py.major}.{py.minor}.{py.micro}"))
     rows.append(_check("platform", True, f"{platform.system()} {platform.machine()}, {os.cpu_count()} cpus"))
 
-    pkgs = {
-        "numpy": "numpy", "sounddevice": "sounddevice", "soundfile": "soundfile",
-        "soxr": "soxr", "onnxruntime": "onnxruntime", "faster-whisper": "faster_whisper",
-        "kokoro-onnx": "kokoro_onnx", "llama-cpp-python": "llama_cpp", "PyYAML": "yaml",
-    }
-    for label, mod in pkgs.items():
+    llm_requested = cfg.llm.enabled and cfg.runtime.mode != "passthrough"
+    for label, mod in _checked_python_packages(cfg).items():
         try:
             __import__(mod)
             rows.append(_check(label, True, _version(label) or "installed"))
-        except Exception:  # noqa: BLE001
-            rows.append(_check(label, False, "not importable", warn=(label == "llama-cpp-python")))
+        except Exception as exc:  # noqa: BLE001
+            cause = f"{type(exc).__name__}: {exc}"
+            if label == "llama-cpp-python":
+                if llm_requested:
+                    detail = (
+                        f"not importable ({cause}); optional LLM is enabled. Use "
+                        "`./scripts/install_system.sh --with-llm` (source build), "
+                        "or run `aivoice run --profile fast_call`"
+                    )
+                    rows.append(_check(label, False, detail, warn=True))
+                else:
+                    rows.append(
+                        _check(
+                            label,
+                            True,
+                            f"not available ({cause}); optional with current settings",
+                        )
+                    )
+            elif label == "kokoro-onnx":
+                rows.append(
+                    _check(
+                        label,
+                        False,
+                        f"not importable ({cause}); run `pip install -e '.[kokoro]'` to use tts.backend=kokoro",
+                        warn=True,
+                    )
+                )
+            elif label == "piper-tts":
+                rows.append(
+                    _check(
+                        label,
+                        False,
+                        f"not importable ({cause}); repair core dependencies with `./scripts/install_system.sh`",
+                        warn=False,
+                    )
+                )
+            else:
+                rows.append(
+                    _check(
+                        label,
+                        False,
+                        f"not importable ({cause}); repair dependencies with `./scripts/install_system.sh`",
+                        warn=False,
+                    )
+                )
 
     from .download import verify_models
 
-    for name, ok, msg in verify_models():
+    required_groups = _required_model_groups(cfg)
+    for name, ok, msg in verify_models(required_groups):
         rows.append(_check(f"model:{name}", ok, msg, warn=not ok))
 
     sinks: list[str] = []
     sources: list[str] = []
     default_sink = None
     if shutil.which("pactl"):
-        info = subprocess.run(["pactl", "info"], check=False, capture_output=True, text=True)
-        rows.append(_check("pulse/pw-pulse", info.returncode == 0,
-                           (info.stdout.splitlines() or ["no output"])[0] if info.returncode == 0 else "not reachable"))
+        try:
+            info = subprocess.run(
+                ["pactl", "info"], check=False, capture_output=True, text=True, timeout=3
+            )
+            pulse_ok = info.returncode == 0
+            pulse_detail = (
+                (info.stdout.splitlines() or ["reachable"])[0]
+                if pulse_ok
+                else "server not reachable; start PulseAudio/PipeWire, then retry `aivoice doctor`"
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            info = None
+            pulse_ok = False
+            pulse_detail = (
+                f"could not query the server ({exc}); start PulseAudio/PipeWire and retry"
+            )
+        rows.append(_check("pulse/pw-pulse", pulse_ok, pulse_detail, warn=True))
         sinks, sources = pactl_sinks(), pactl_sources()
-        if info.returncode == 0:
+        if info is not None and info.returncode == 0:
             default_sink = next(
                 (
                     line.partition(":")[2].strip()
@@ -619,12 +709,33 @@ def _doctor_checks(cfg: Config) -> list[tuple[str, str, str]]:
                 ),
                 None,
             )
-        rows.append(_check("AI_Virtual_Mic sink", any("AI_Virtual_Mic" in s for s in sinks),
-                           ", ".join(sinks) or "none", warn=True))
-        rows.append(_check("AI_Clean_Mic source", any("AI_Clean_Mic" in s for s in sources),
-                           ", ".join(sources) or "none", warn=True))
+        sink_ready = any("AI_Virtual_Mic" in s for s in sinks)
+        source_ready = any("AI_Clean_Mic" in s for s in sources)
+        rows.append(
+            _check(
+                "AI_Virtual_Mic sink",
+                sink_ready,
+                ", ".join(sinks) if sink_ready else "missing; create it with `aivoice route on`",
+                warn=True,
+            )
+        )
+        rows.append(
+            _check(
+                "AI_Clean_Mic source",
+                source_ready,
+                ", ".join(sources) if source_ready else "missing; create it with `aivoice route on`",
+                warn=True,
+            )
+        )
     else:
-        rows.append(_check("pactl", False, "not installed", warn=True))
+        rows.append(
+            _check(
+                "pactl",
+                False,
+                "not installed; install pulseaudio-utils or pipewire-pulse for virtual-mic routing",
+                warn=True,
+            )
+        )
 
     input_devices: list[str] = []
     output_devices: list[str] = []
@@ -636,7 +747,21 @@ def _doctor_checks(cfg: Config) -> list[tuple[str, str, str]]:
         input_devices = [str(d["name"]) for d in devs if d["max_input_channels"] > 0]
         output_devices = [str(d["name"]) for d in devs if d["max_output_channels"] > 0]
         ins, outs = len(input_devices), len(output_devices)
-        rows.append(_check("portaudio devices", ins > 0 and outs > 0, f"{ins} input / {outs} output", warn=True))
+        if ins and outs:
+            device_detail = f"{ins} input / {outs} output"
+        else:
+            missing = []
+            if not ins:
+                missing.append("input microphone")
+            if not outs:
+                missing.append("output device")
+            device_detail = (
+                f"no {' and '.join(missing)} detected; connect/enable the device, "
+                "then run `aivoice devices`"
+            )
+        rows.append(
+            _check("portaudio devices", ins > 0 and outs > 0, device_detail, warn=True)
+        )
         if ins:
             default_input = str(sd.query_devices(kind="input")["name"])
     except Exception as exc:  # noqa: BLE001
@@ -667,8 +792,9 @@ def cmd_doctor(args) -> int:
             print(f"{mark} {check:<{width}}  {detail}")
     fails = sum(1 for s, _, _ in rows if s == "fail")
     warns = sum(1 for s, _, _ in rows if s == "warn")
-    print(f"\n{fails} failure(s), {warns} warning(s)")
-    if fails:
+    if not args.json:
+        print(f"\n{fails} failure(s), {warns} warning(s)")
+    if fails and not args.json:
         print("next: `aivoice download` for models, `sudo ./scripts/install_system.sh` for system libs")
     return 1 if fails else 0
 

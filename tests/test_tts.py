@@ -3,8 +3,10 @@ from __future__ import annotations
 import sys
 
 import numpy as np
+import pytest
 
 from aivoice.config import TtsConfig
+from aivoice.errors import ModelMissingError
 from aivoice.stages.tts import Synthesizer
 
 
@@ -110,3 +112,28 @@ def test_persistent_worker_is_started_once(monkeypatch):
     assert len(starts) == 1
     assert starts[0][0][0] == sys.executable
     synthesizer.close()
+
+
+def test_missing_piper_does_not_implicitly_load_kokoro(tmp_path, monkeypatch):
+    synthesizer = Synthesizer(
+        TtsConfig(
+            backend="piper",
+            piper_model_path="missing.onnx",
+            piper_config_path="missing.onnx.json",
+            model_path="kokoro.onnx",
+            voices_path="voices.bin",
+        )
+    )
+    (tmp_path / "kokoro.onnx").touch()
+    (tmp_path / "voices.bin").touch()
+    monkeypatch.setattr(synthesizer, "_path", lambda path: tmp_path / path)
+
+    def fail_if_kokoro_loads(*args):
+        raise AssertionError("Kokoro fallback was called")
+
+    monkeypatch.setattr(synthesizer, "_load_kokoro", fail_if_kokoro_loads)
+
+    with pytest.raises(ModelMissingError, match="TTS files missing"):
+        synthesizer.load()
+
+    assert synthesizer.backend == "piper"

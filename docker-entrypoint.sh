@@ -16,7 +16,7 @@ fi
 # Always run the models through a checksummed, resumable downloader; it is
 # idempotent (skips verified files) and doubles as a health check.
 if [ "$1" != "doctor" ] && [ "${PREFLIGHT:-1}" = "1" ]; then
-  echo "aivoice: verifying models (downloads ~1.24 GB on first start) ..."
+  echo "aivoice: verifying required models (optional Kokoro is not downloaded) ..."
   aivoice download || echo "aivoice: model check incomplete (continuing)"
   aivoice doctor || echo "aivoice: doctor reported issues, continuing anyway"
 fi

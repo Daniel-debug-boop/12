@@ -21,7 +21,7 @@ text correction or translation → speech synthesis → virtual microphone.
 The default configuration runs on CPU and requires no GPU. The reference
 environment is 2 vCPU with 7 GB RAM; latency depends on CPU allocation, audio
 length, and the selected models. Downloaded model files require approximately
-1.24 GB.
+0.95 GB by default; optional Kokoro adds about 354 MB.
 
 **Platform caveats:** Linux with PulseAudio or PipeWire (`pactl`) is the tested
 live-call target (Ubuntu 24.04); allow at least 2 CPU cores, 4 GB RAM and 2 GB
@@ -51,18 +51,19 @@ pip install -e .
 CMAKE_ARGS="-DGGML_NATIVE=ON" MAKEFLAGS="-j$(nproc)" \
   pip install --no-cache-dir llama-cpp-python==0.3.38
 
-# 4. Download models (~1.24 GB; Gemma is only needed for LLM rewrites)
+# 4. Download default models (~0.95 GB; Kokoro is optional)
 python -m aivoice download
 
 # 5. Create virtual mic (PulseAudio/PipeWire)
 bash scripts/virtual_mic.sh on
 # → Select "AI_Clean_Microphone" in Zoom/Discord/Meet/Waydroid
 
-# 6. Run
-aivoice run
+# 6. Run the fast path (no LLM build required)
+aivoice run --profile fast_call
 ```
 
-Or use the one-shot installer:
+To install with the optional LLM compiler step, use `./scripts/install_system.sh
+--with-llm` instead. Or use the one-shot installer for the fast path:
 
 ```bash
 ./scripts/install_system.sh
@@ -78,7 +79,7 @@ Or use the one-shot installer:
 | **STT** | faster-whisper tiny INT8 (beam=1) — ~1.3 s / 3 s audio on 2 vCPU. |
 | **Guard** | **5 ms** decision: drop filler, skip LLM for short/grammatical replies. |
 | **LLM** | Gemma 3 1B Instruct Q4_K_M — ~13 tok/s warm; `n_ctx=512`, `n_threads=2`, `max_tokens=32` on 2 vCPU. |
-| **TTS** | **Piper** medium ONNX (default), with configurable speed and prosody. Kokoro fp32 is the fallback voice. |
+| **TTS** | **Piper** medium ONNX (default), with configurable speed and prosody. Kokoro is a separately installed/downloaded opt-in backend. |
 | **Streaming** | Translation can stream by clause; grammar rewrites are checked for content loss before playback. |
 | **Glossary** | Exact/fuzzy repair + mask/restore so prices/names never disappear. |
 | **Barge-in** | Generation counter flushes playback + drops stale LLM tokens in <1 token. |
@@ -114,7 +115,8 @@ storytelling, and benchmark before enabling it. See
 ## Commands
 
 ```bash
-aivoice run                 # live pipeline (VAD)
+aivoice run --profile fast_call  # live pipeline without the optional LLM build
+aivoice run --profile accurate_rewrite  # requires llama-cpp-python
 aivoice run --ptt           # push-to-talk (Enter/Enter or socket)
 aivoice run --ptt --ptt-socket /tmp/ptt.sock  # external hotkey
 aivoice inbound             # translate the OTHER person into your headphones
@@ -205,7 +207,7 @@ machine for local results.
 | Guard | 0.1 ms | 0.2 ms | fast-skip decision |
 | LLM (Gemma 3 1B Q4_K_M) | 1.8 s | 2.0 s | warm short rewrite; `n_ctx=512`, `n_threads=2`, `max_tokens=32` |
 | TTS (Piper medium) | 0.4 s | 0.5 s | per clause, RTF ~0.1x — no longer the bottleneck |
-| TTS (Kokoro fp32, fallback) | 3.4 s | 4.3 s | per clause, RTF ~1.1x |
+| TTS (Kokoro fp32, optional) | 3.4 s | 4.3 s | per clause, RTF ~1.1x |
 
 Translation can start Piper on the first clause while the LLM generates later
 text. Grammar rewrites are buffered until generation completes so AIVoice can
@@ -316,8 +318,9 @@ real: Kokoro has richer breath/pitch inflection, one `voices-v1.0.bin` holding
 dozens of voices, and cleaner text normalization. For a small prosody
 adjustment without another model pass, Piper uses `length_scale` (derived from
 `tts.speed`), `tts.piper_noise_scale` (default `0.7`) and
-`tts.piper_noise_w_scale` (default `0.9`). Switch to Kokoro with
-`--set tts.backend=kokoro`.
+`tts.piper_noise_w_scale` (default `0.9`). To use Kokoro, install
+`pip install -e '.[kokoro]'`, download with `aivoice download --only kokoro`,
+then select it with `--set tts.backend=kokoro`.
 
 ---
 
@@ -371,12 +374,13 @@ tests/
 ├── test_metrics.py
 ├── test_audio.py
 ├── test_llm.py
+├── test_download.py
 ├── test_doctor.py
 ├── test_profiles.py
 └── test_tts.py
 .github/workflows/ci.yml # test and lint checks
 Dockerfile / docker-entrypoint.sh   # CPU container, models in /data
-models/                  # downloaded artifacts (~1.24 GB)
+models/                  # default downloads (~0.95 GB); Kokoro adds ~354 MB
 ```
 
 ---
@@ -394,7 +398,7 @@ the data root on first run.
 ./scripts/release.sh                 # -> dist/aivoice-<ver>.{whl,tar.gz} + SHA256SUMS
 pip install dist/aivoice-*.whl
 AIVOICE_ROOT=/home/me/voice aivoice download
-aivoice run
+aivoice run --profile fast_call
 
 # 2) Docker (CPU, models baked in by default)
 docker build -t aivoice .
@@ -413,12 +417,16 @@ docker run --rm -v aivoice-data:/data aivoice aivoice once /data/in.wav -o /data
 
 # 3) Source tarball
 ./scripts/release.sh && tar xzf dist/aivoice-<ver>.tar.gz && cd aivoice-*
-./scripts/install_system.sh && .venv/bin/aivoice run
+./scripts/install_system.sh && .venv/bin/aivoice run --profile fast_call
 ```
 
-`llama-cpp-python` (the Gemma 3 grammar stage) is an optional extra — prebuilt
-wheels do not cover the `gemma3` architecture, so `scripts/install_system.sh`
-and the Dockerfile build it from source (~10–20 min, one-time).
+`llama-cpp-python` (the Gemma 3 grammar stage) is optional and is not built by
+default by the installer or Docker image. Prebuilt wheels do not cover the
+`gemma3` architecture, so opt in with `./scripts/install_system.sh --with-llm`
+or Docker's `--build-arg LLM=1` (a one-time source build, typically 5–20 min).
+Kokoro is also optional: install it with `pip install -e '.[kokoro]'`, download
+its model files with `aivoice download --only kokoro`, then select it with
+`--set tts.backend=kokoro`. Piper never falls back to Kokoro implicitly.
 
 ---
 
@@ -429,7 +437,7 @@ and the Dockerfile build it from source (~10–20 min, one-time).
 | STT | faster-whisper tiny INT8 | 78 MB | Only 1B model small enough for real-time CPU; supports en/ur/hi. |
 | LLM | Gemma 3 1B Instruct Q4_K_M | 806 MB | 1B params fits CPU; instruction-tuned for grammar/translation. |
 | TTS | Piper medium ONNX (default) | 63 MB | RTF ~0.1 on CPU; synthesis no longer bottlenecks a turn. |
-| TTS (fallback) | Kokoro-82M fp32 ONNX | 354 MB | Better voices; fp32 is **2× faster than int8** on CPUs without VNNI. |
+| TTS (optional) | Kokoro-82M fp32 ONNX | 354 MB | Alternative voices; opt in explicitly; fp32 is **2× faster than int8** on CPUs without VNNI. |
 | VAD | Silero v5 int8 ONNX | 0.6 MB | Runs directly on onnxruntime; avoids 900 MB torch. |
 | Denoise | Spectral gate (built-in) | 0 KB | No numpy<2 conflict; good enough for office noise. |
 
