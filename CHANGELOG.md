@@ -52,6 +52,10 @@ All notable changes are recorded here. The format follows
 - Ctrl-D (or Ctrl-C) at the `aivoice consent grant` prompt now refuses with
   `consent not recorded` and exit `1`; it used to raise `EOFError` and print a
   traceback.
+- The release workflow validates the artifacts it will publish (`twine check`),
+  asserts every uploaded file exists, and scopes job permissions to what each
+  job needs. The CI lint job now runs `actionlint` on every workflow file, so a
+  broken workflow cannot land silently.
 
 ## [1.1.0] - 2026-11-29
 
