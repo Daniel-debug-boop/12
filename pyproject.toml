@@ -72,6 +72,10 @@ include = ["aivoice*"]
 testpaths = ["tests"]
 addopts = "-q"
 filterwarnings = ["ignore::DeprecationWarning"]
+markers = [
+  # Real weights and a network download: nightly only, never a pull request.
+  "e2e: runs the real models end to end (skipped unless they are downloaded)",
+]
 
 [tool.ruff]
 line-length = 100
