@@ -23,10 +23,11 @@ import hashlib
 import json
 import logging
 import os
+import secrets
 import sys
 import tempfile
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -35,7 +36,7 @@ from .errors import AIVoiceError
 
 log = logging.getLogger(__name__)
 
-CONSENT_VERSION = 1
+CONSENT_VERSION = 2
 ACK_TEXT_VERSION = "1.0"
 
 ACK_TEXT = (
@@ -66,6 +67,12 @@ class ConsentRecord:
     acknowledged_at: str
     note: str = ""
     version: int = field(default=CONSENT_VERSION)
+    # Append-only ledger: a revocation is its own entry pointing at the grant it
+    # cancels, so the history stays intact instead of a record disappearing.
+    action: str = "grant"  # grant | revoke
+    target: str = ""  # grant id this entry revokes
+    prev_hash: str = ""
+    entry_hash: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -81,7 +88,50 @@ class ConsentRecord:
             acknowledged_at=str(data.get("acknowledged_at") or ""),
             note=str(data.get("note") or ""),
             version=int(data.get("version") or CONSENT_VERSION),
+            action=str(data.get("action") or "grant"),
+            target=str(data.get("target") or ""),
+            prev_hash=str(data.get("prev_hash") or ""),
+            entry_hash=str(data.get("entry_hash") or ""),
         )
+
+
+# Fields covered by the chain hash, in a fixed order (see `entry_digest`).
+_HASH_FIELDS = (
+    "id",
+    "reference",
+    "reference_sha256",
+    "backend",
+    "ack_text_version",
+    "acknowledged_at",
+    "note",
+    "version",
+    "action",
+    "target",
+)
+
+
+def entry_digest(record: ConsentRecord, prev_hash: str) -> str:
+    """SHA-256 over this entry's fields plus the previous entry's hash."""
+    payload = {name: getattr(record, name) for name in _HASH_FIELDS}
+    body = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(f"{prev_hash}\n{body}".encode()).hexdigest()
+
+
+def verify_chain(entries: list[ConsentRecord]) -> tuple[bool, str]:
+    """Recompute the hash chain; returns (ok, human-readable detail)."""
+    prev = ""
+    for index, entry in enumerate(entries):
+        expected = entry_digest(replace(entry, prev_hash=prev, entry_hash=""), prev)
+        if not entry.entry_hash:
+            return False, f"entry {index} ({entry.id or entry.action}) is not chained"
+        if entry.prev_hash != prev or entry.entry_hash != expected:
+            return False, (
+                f"entry {index} ({entry.id or entry.action}) does not match the chain; "
+                "the ledger was edited outside AIVoice"
+            )
+        prev = entry.entry_hash
+    head = prev[:16] or "empty"
+    return True, f"{len(entries)} entr{'y' if len(entries) == 1 else 'ies'} chained, head {head}"
 
 
 # --------------------------------------------------------------------------- #
@@ -95,7 +145,8 @@ def ledger_path(root: str | Path | None = None) -> Path:
     return consent_dir(root) / "records.json"
 
 
-def load_records(root: str | Path | None = None) -> list[ConsentRecord]:
+def load_entries(root: str | Path | None = None) -> list[ConsentRecord]:
+    """Every entry, oldest first, including revocations (the audit history)."""
     path = ledger_path(root)
     if not path.exists():
         return []
@@ -114,7 +165,31 @@ def load_records(root: str | Path | None = None) -> list[ConsentRecord]:
             f"consent ledger has an unexpected shape: {path}",
             hint=f"delete {path} and re-grant consent",
         )
-    return [ConsentRecord.from_dict(item) for item in raw if isinstance(item, dict)]
+    entries = [ConsentRecord.from_dict(item) for item in raw if isinstance(item, dict)]
+    # A ledger written before chaining existed (version 1) has no hashes yet; it
+    # is accepted and re-chained on the next write instead of locking the user out.
+    if int(data.get("version") or 1) >= 2:
+        ok, detail = verify_chain(entries)
+        if not ok:
+            raise ConsentRequiredError(
+                f"consent ledger failed its integrity check: {detail}",
+                hint=(
+                    f"restore {path} from a backup; if none exists, delete it and "
+                    "re-grant consent for the reference clips you still have permission for"
+                ),
+            )
+    return entries
+
+
+def active_records(entries: list[ConsentRecord]) -> list[ConsentRecord]:
+    """Grants that have not been revoked by a later entry."""
+    revoked = {entry.target for entry in entries if entry.action == "revoke"}
+    return [entry for entry in entries if entry.action == "grant" and entry.id not in revoked]
+
+
+def load_records(root: str | Path | None = None) -> list[ConsentRecord]:
+    """Active grants only; use :func:`load_entries` for the full history."""
+    return active_records(load_entries(root))
 
 
 def _atomic_write(path: Path, text: str) -> None:
@@ -131,13 +206,23 @@ def _atomic_write(path: Path, text: str) -> None:
         raise
 
 
-def _save(records: list[ConsentRecord], root: str | Path | None = None) -> None:
+def _save(records: list[ConsentRecord], root: str | Path | None = None) -> list[ConsentRecord]:
+    """Chain and write the ledger; returns the entries with their hashes."""
+    chained: list[ConsentRecord] = []
+    prev = ""
+    for record in records:
+        stamped = replace(record, prev_hash=prev, entry_hash="")
+        stamped = replace(stamped, entry_hash=entry_digest(stamped, prev))
+        chained.append(stamped)
+        prev = stamped.entry_hash
     payload = {
         "version": CONSENT_VERSION,
         "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "records": [r.to_dict() for r in records],
+        "head_hash": prev,
+        "records": [r.to_dict() for r in chained],
     }
     _atomic_write(ledger_path(root), json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    return chained
 
 
 def reference_digest(path: str | Path) -> str:
@@ -169,9 +254,29 @@ def grant(
     """Record an explicit acknowledgment for this exact reference recording."""
     resolved = Path(reference).expanduser().resolve()
     digest = reference_digest(resolved)
-    records = [r for r in load_records(root) if r.reference_sha256 != digest]
+    # Re-granting replaces the earlier grant for the same audio+backend by
+    # appending a revocation first, so the history stays append-only.
+    entries = load_entries(root)
+    for existing in active_records(entries):
+        if existing.reference_sha256 == digest and existing.backend == (backend.strip() or "unknown"):
+            entries.append(
+                ConsentRecord(
+                    id=f"revoke-{existing.id}",
+                    reference=existing.reference,
+                    reference_sha256=digest,
+                    backend=existing.backend,
+                    ack_text_version=existing.ack_text_version,
+                    acknowledged_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    note="superseded by a re-grant",
+                    action="revoke",
+                    target=existing.id,
+                )
+            )
+    # The id must be unique per entry: re-granting the same reference produces
+    # a second grant with the same digest, and revoking one must not silently
+    # cancel the other. The audio binding lives in reference_sha256, not in id.
     record = ConsentRecord(
-        id=digest[:16],
+        id=f"{digest[:12]}-{secrets.token_hex(4)}",
         reference=str(resolved),
         reference_sha256=digest,
         backend=backend.strip() or "unknown",
@@ -179,30 +284,40 @@ def grant(
         acknowledged_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         note=note,
     )
-    records.append(record)
-    _save(records, root)
+    entries.append(record)
+    saved = _save(entries, root)
     log.info("recorded consent %s for %s (%s)", record.id, resolved.name, record.backend)
-    return record
+    return saved[-1]
 
 
 def revoke(identifier: str, root: str | Path | None = None) -> int:
     """Remove records matching an id, a digest or an exact reference path."""
     target = identifier.strip()
-    records = load_records(root)
+    entries = load_entries(root)
     needle = str(Path(target).expanduser().resolve()) if os.path.sep in target else target
-    keep: list[ConsentRecord] = []
-    removed = 0
-    for record in records:
+    revoked = 0
+    for record in active_records(entries):
         if needle in (record.id, record.reference_sha256, record.reference) or (
             record.reference_sha256.startswith(needle) and len(needle) >= 8
         ):
-            removed += 1
-            continue
-        keep.append(record)
-    if removed:
-        _save(keep, root)
-        log.info("revoked %d consent record(s) matching %r", removed, target)
-    return removed
+            entries.append(
+                ConsentRecord(
+                    id=f"revoke-{record.id}",
+                    reference=record.reference,
+                    reference_sha256=record.reference_sha256,
+                    backend=record.backend,
+                    ack_text_version=record.ack_text_version,
+                    acknowledged_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    note=f"revoked via `aivoice consent revoke {target}`",
+                    action="revoke",
+                    target=record.id,
+                )
+            )
+            revoked += 1
+    if revoked:
+        _save(entries, root)
+        log.info("revoked %d consent record(s) matching %r", revoked, target)
+    return revoked
 
 
 def is_consented(
@@ -281,15 +396,19 @@ __all__ = [
     "DISCLOSURE",
     "ConsentRecord",
     "ConsentRequiredError",
+    "active_records",
     "cloning_backend",
     "consent_dir",
     "emit_disclosure",
+    "entry_digest",
     "grant",
     "is_consented",
     "ledger_path",
+    "load_entries",
     "load_records",
     "reference_digest",
     "reference_path",
     "require_consent",
     "revoke",
+    "verify_chain",
 ]

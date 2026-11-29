@@ -134,6 +134,11 @@ def build_parser() -> argparse.ArgumentParser:
     dl.add_argument("--only", choices=["stt", "vad", "llm", "tts", "kokoro"], default=None)
     dl.add_argument("--force", action="store_true")
     dl.add_argument("--verify", action="store_true")
+    dl.add_argument(
+        "--accept-model-terms",
+        action="store_true",
+        help="record that you accept the Gemma Terms of Use before downloading the LLM weights",
+    )
 
     sub.add_parser("config", parents=[common], help="print the effective configuration")
     g = sub.add_parser("glossary", parents=[common], help="inspect the glossary")
@@ -188,7 +193,7 @@ def build_parser() -> argparse.ArgumentParser:
     cn = sub.add_parser(
         "consent", parents=[common], help="reference-clip consent ledger (voice cloning)"
     )
-    cn.add_argument("action", choices=["list", "show", "grant", "revoke"])
+    cn.add_argument("action", choices=["list", "show", "grant", "revoke", "verify"])
     cn.add_argument("value", nargs="?", default=None, help="record id/digest for revoke")
     cn.add_argument("--reference", default=None, help="reference WAV the consent covers")
     cn.add_argument("--backend", default=None, help="cloning backend label")
@@ -265,14 +270,23 @@ def cmd_run(args) -> int:
     from .pipeline import Pipeline
 
     pipe = Pipeline(cfg)
+    exporter = None
     try:
+        if cfg.runtime.metrics_http:
+            from .metrics_export import MetricsServer
+
+            exporter = MetricsServer(pipe.metrics, cfg.runtime.metrics_http).start()
+            print(f"metrics: http://{exporter.address}/metrics", file=sys.stderr)
         pipe.start()
         pipe.run_forever()
     except AIVoiceError as exc:
-        pipe.stop()
         return _fail(exc)
     except KeyboardInterrupt:
+        pass
+    finally:
         pipe.stop()
+        if exporter is not None:
+            exporter.stop()
     return 0
 
 
@@ -470,7 +484,12 @@ def cmd_download(args) -> int:
     from .download import download_all
 
     try:
-        download_all(only=args.only, force=args.force, verify=args.verify)
+        download_all(
+            only=args.only,
+            force=args.force,
+            verify=args.verify,
+            accepted_terms=getattr(args, "accept_model_terms", False),
+        )
     except AIVoiceError as exc:
         return _fail(exc)
     return 0
@@ -595,6 +614,20 @@ def cmd_consent(args) -> int:
             for rec in records:
                 print(f"{rec.id:<16} {rec.backend:<28} {rec.acknowledged_at}  {rec.reference}")
             return 0
+        if action == "verify":
+            entries = consent.load_entries(root)
+            if entries and not any(entry.entry_hash for entry in entries):
+                print(
+                    f"ledger is unchained (written before consent version "
+                    f"{consent.CONSENT_VERSION}); it is re-chained on the next grant"
+                )
+                return 0
+            ok, detail = consent.verify_chain(entries)
+            if ok:
+                print(f"consent ledger ok: {detail}")
+                return 0
+            print(f"error: {detail}", file=sys.stderr)
+            return 1
         if action == "show":
             print(
                 json.dumps(
@@ -603,6 +636,7 @@ def cmd_consent(args) -> int:
                         "ack_text": consent.ACK_TEXT,
                         "disclosure": consent.DISCLOSURE,
                         "records": [r.to_dict() for r in consent.load_records(root)],
+                        "entries": [r.to_dict() for r in consent.load_entries(root)],
                     },
                     indent=2,
                 )

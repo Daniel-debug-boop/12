@@ -254,8 +254,8 @@ class AudioCapture:
             except Exception:
                 log.exception("on_frame handler failed; dropping block")
 
-        try:
-            self.stream = sd.InputStream(
+        def _open() -> Any:
+            stream = sd.InputStream(
                 samplerate=self.device_rate,
                 blocksize=block,
                 device=self.device,
@@ -264,11 +264,23 @@ class AudioCapture:
                 latency="low",
                 callback=callback,
             )
-            self.stream.start()
+            stream.start()
+            return stream
+
+        try:
+            # A server or USB interface that is still coming up refuses the
+            # first open and accepts the next one; retrying turns the most
+            # common first-run failure into a two-second pause.
+            from .reconnect import open_with_retry
+
+            self.stream = open_with_retry(_open, label="input stream")
         except Exception as exc:
             raise AudioDeviceError(
                 f"cannot open input stream: {exc}",
-                hint="check `aivoice devices` and that PulseAudio is running",
+                hint=(
+                    "check `aivoice devices` and that PulseAudio/PipeWire is running; "
+                    "if the device was just plugged in, run again"
+                ),
             ) from exc
         log.info(
             "capture started: device=%s rate=%d block=%dms",

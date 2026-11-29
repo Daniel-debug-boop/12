@@ -11,7 +11,7 @@ def test_default_download_excludes_optional_kokoro(monkeypatch, tmp_path):
         download, "download_one", lambda artifact, **kwargs: selected.append(artifact.group)
     )
 
-    download.download_all()
+    download.download_all(accepted_terms=True)
 
     assert "tts" in selected
     assert "kokoro" not in selected

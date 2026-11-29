@@ -59,7 +59,10 @@ jobs:
       - name: Download the real models
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-        run: python -m aivoice download
+        # Accepting the Gemma Terms on an unattended runner is recorded in
+        # licenses/model-terms.json and is required before the LLM weights
+        # download; the project itself is MIT.
+        run: python -m aivoice download --accept-model-terms
       - name: Verify the downloads against their published checksums
         run: python -m aivoice doctor --json > doctor.json || true
       - name: Real-model end-to-end gate

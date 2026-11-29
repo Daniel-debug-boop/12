@@ -235,6 +235,9 @@ class RuntimeConfig:
     barge_in: bool = True
     log_level: str = "INFO"
     metrics_jsonl: str = "logs/metrics.jsonl"
+    # Optional Prometheus endpoint while `aivoice run` is live, e.g.
+    # "127.0.0.1:9100". Unauthenticated: loopback unless you mean otherwise.
+    metrics_http: str | None = None
     save_wav_dir: str | None = None
     save_processed_audio: bool = False
     print_transcript: bool = True
