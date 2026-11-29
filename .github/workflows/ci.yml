@@ -101,9 +101,14 @@ jobs:
           "$RUNNER_TEMP/smoke/bin/aivoice" --version
           "$RUNNER_TEMP/smoke/bin/aivoice" license
       - name: Non-audio test subset
+        # Run inside the venv that already has the wheel, so the tests see the
+        # wheel's real dependency closure. Installing only pytest into the
+        # runner interpreter left `import yaml` failing at collection, which is
+        # how this job reported "failure" without running a single test.
         run: |
-          python -m pip install pytest
-          python -m pytest -q \
+          set -eu
+          "$RUNNER_TEMP/smoke/bin/pip" install --quiet pytest
+          "$RUNNER_TEMP/smoke/bin/python" -m pytest -q \
             tests/test_config.py tests/test_config_migrate.py \
             tests/test_chunker.py tests/test_guard.py tests/test_glossary.py \
             tests/test_metrics.py tests/test_metrics_export.py \
