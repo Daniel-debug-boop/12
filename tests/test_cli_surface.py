@@ -137,6 +137,29 @@ def test_filesystem_error_is_a_clean_message_not_a_traceback(tmp_path: Path) -> 
     assert "hint:" in result.stderr
 
 
+def test_unexpected_errors_are_one_line_not_a_traceback(monkeypatch, capsys) -> None:
+    def boom(args):
+        raise RuntimeError("kaboom")
+
+    monkeypatch.setattr(cli, "cmd_doctor", boom)
+    monkeypatch.delenv("AIVOICE_DEBUG", raising=False)
+    assert cli.main(["doctor"]) == 1
+    err = capsys.readouterr().err
+    assert "unexpected internal error" in err and "kaboom" in err
+    assert "Traceback" not in err
+    assert "AIVOICE_DEBUG=1" in err
+
+
+def test_debug_env_reraises_unexpected_errors(monkeypatch) -> None:
+    def boom(args):
+        raise RuntimeError("kaboom")
+
+    monkeypatch.setattr(cli, "cmd_doctor", boom)
+    monkeypatch.setenv("AIVOICE_DEBUG", "1")
+    with pytest.raises(RuntimeError, match="kaboom"):
+        cli.main(["doctor"])
+
+
 def test_debug_env_keeps_the_traceback_for_bug_reports(tmp_path: Path) -> None:
     blocker = tmp_path / "blocker"
     blocker.write_text("a file where a directory is expected")

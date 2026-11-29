@@ -144,6 +144,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.add_argument("-o", "--output", default=None, help="output .zip path")
 
+    pv = sub.add_parser(
+        "privacy", parents=[common], help="show or delete the data this install stores"
+    )
+    pv.add_argument("--purge", action="store_true", help="delete logs, saved audio and transcripts")
+    pv.add_argument(
+        "--include-consent",
+        action="store_true",
+        help="also delete the voice-cloning consent ledger (not reversible)",
+    )
+    pv.add_argument("--dry-run", action="store_true", help="show what --purge would delete")
+    pv.add_argument("--root", default=None, help="data root to inspect (default: the active one)")
+    pv.add_argument("--json", action="store_true")
+
     up = sub.add_parser(
         "upgrade", parents=[common], help="migrate a config file to the current schema"
     )
@@ -466,6 +479,46 @@ def cmd_download(args) -> int:
 def cmd_config(args) -> int:
     cfg = _cfg(args)
     print(dump_config(cfg), end="")
+    return 0
+
+
+def cmd_privacy(args) -> int:
+    """Inventory the data the product stores, and optionally delete it."""
+    from .privacy import inventory, purge, report
+
+    root = args.root
+    if not args.purge:
+        if args.json:
+            print(
+                json.dumps(
+                    [
+                        {
+                            "name": e.name,
+                            "path": str(e.path),
+                            "files": e.files,
+                            "bytes": e.bytes,
+                            "removable": e.removable,
+                            "description": e.description,
+                        }
+                        for e in inventory(root)
+                    ],
+                    indent=2,
+                )
+            )
+        else:
+            print(report(root))
+            print("\nnext: `aivoice privacy --purge` deletes the removable directories")
+        return 0
+
+    removed = purge(root, include_consent=args.include_consent, dry_run=args.dry_run)
+    if not removed:
+        print("nothing to delete")
+        return 0
+    verb = "would delete" if args.dry_run else "deleted"
+    for entry in removed:
+        print(f"{verb} {entry.name}/ ({entry.files} files, {entry.human_size()})")
+    if args.include_consent:
+        print("note: the consent ledger was removed; voice cloning now requires a new grant")
     return 0
 
 
@@ -1214,9 +1267,16 @@ def main(argv: list[str] | None = None) -> int:
         "profile": cmd_profile, "packs": cmd_packs, "download": cmd_download,
         "config": cmd_config, "glossary": cmd_glossary, "support": cmd_support,
         "setup": cmd_setup, "consent": cmd_consent, "license": cmd_license,
-        "upgrade": cmd_upgrade,
+        "upgrade": cmd_upgrade, "privacy": cmd_privacy,
     }
+    from .lock import acquire as _acquire_lock
+
+    lock = None
     try:
+        # The live commands publish to one virtual microphone and one log file;
+        # a second instance must be refused, not allowed to garble the audio.
+        if args.cmd in ("run", "inbound"):
+            lock = _acquire_lock()
         return handlers[args.cmd](args)
     except AIVoiceError as exc:
         return _fail(exc)
@@ -1235,6 +1295,21 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+    except Exception as exc:
+        # Anything unexpected is a bug, but a paid desktop tool must say so in
+        # one line. AIVOICE_DEBUG=1 keeps the traceback for the bug report.
+        if os.environ.get("AIVOICE_DEBUG"):
+            raise
+        print(f"error: unexpected internal error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(
+            "  hint: re-run with AIVOICE_DEBUG=1 and attach the output of "
+            "`aivoice support` to a bug report",
+            file=sys.stderr,
+        )
+        return 1
+    finally:
+        if lock is not None:
+            lock.release()
 
 
 if __name__ == "__main__":  # pragma: no cover
