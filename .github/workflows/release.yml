@@ -14,15 +14,19 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # Sigstore keyless signing of the build provenance: the OIDC token proves
+      # which workflow, commit and repository produced these bytes.
+      id-token: write
+      attestations: write
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
           python-version: "3.12"
       - name: Verify the tag matches the package version
         # workflow_dispatch runs on a branch, so only enforce this for tag refs.
-        run: |
+        run: |-
           set -eu
           version=$(python -c "import tomllib,pathlib;print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
           echo "pyproject version: $version"
@@ -54,13 +58,21 @@ jobs:
           cyclonedx-py environment --output-file dist/sbom.cdx.json
           test -s dist/sbom.cdx.json
       - name: Every uploaded file exists
-        run: |
+        run: |-
           set -eu
           for f in dist/aivoice-*.tar.gz dist/aivoice-*.whl dist/SHA256SUMS dist/sbom.cdx.json; do
             test -s "$f" || { echo "missing upload: $f" >&2; exit 1; }
             echo "ok $f"
           done
-      - uses: actions/upload-artifact@v4
+      - name: Attest the build provenance of the artifacts
+        # A checksum next to the artifact proves nothing if the account is
+        # compromised; this signs *who built what from which commit*.
+        uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45  # v2
+        with:
+          subject-path: |
+            dist/aivoice-*.tar.gz
+            dist/aivoice-*.whl
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: release-dist
           path: dist/*
@@ -72,11 +84,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         with:
           name: release-dist
           path: dist
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2
         with:
           files: |
             dist/aivoice-*.tar.gz
@@ -96,10 +108,10 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         with:
           name: release-dist
           path: dist
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # release/v1
         with:
           packages-dir: dist

@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Setup and troubleshooting
+    url: https://github.com/Daniel-debug-boop/KlangPipe/blob/main/docs/TROUBLESHOOTING.md
+    about: Install problems, no virtual microphone, choppy output, live-call tuning.
+  - name: Security report
+    url: https://github.com/Daniel-debug-boop/KlangPipe/blob/main/SECURITY.md
+    about: Please report vulnerabilities privately, never in a public issue.
+  - name: Licensing and commercial use
+    url: https://github.com/Daniel-debug-boop/KlangPipe/blob/main/docs/LEGAL.md
+    about: GPL engine, Gemma terms, voices and consent obligations.

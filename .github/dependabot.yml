@@ -1,0 +1,31 @@
+version: 2
+
+# Actions are pinned to commit SHAs in the workflows; this is what moves the
+# pins. Without it a pinned workflow silently ages and misses security fixes.
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "deps"
+    ignore:
+      # The GPL engine version is a licensing decision, not a routine bump; see
+      # docs/LEGAL.md. Update requirements.lock deliberately, with the audit.
+      - dependency-name: "piper-tts"
+
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: "docker"

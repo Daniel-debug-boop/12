@@ -1,0 +1,42 @@
+name: Feature request
+description: Suggest a capability or a better default.
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before filing: `docs/LAUNCH_READINESS.md` lists the known gaps and
+        `docs/TROUBLESHOOTING.md` may already cover what you need.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the situation, not the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would help?
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - latency / real-time feel
+        - audio quality and routing
+        - speech recognition
+        - grammar / translation
+        - speech synthesis and voices
+        - setup, install and packaging
+        - observability / metrics
+        - compliance, consent and privacy
+        - other
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you have tried
+      description: Other tools, settings or workarounds.
