@@ -232,6 +232,26 @@ def _check(label: str, ok: bool, detail: str = "", *, warn: bool = False) -> tup
     return status, label, detail
 
 
+def _platform_check() -> tuple[str, str, str]:
+    """Report the host OS and whether the full product works on it.
+
+    Capture and playback are cross-platform, but the virtual microphone is a
+    PulseAudio/PipeWire construct, so a non-Linux host gets a warning with the
+    pointer to the platform workaround instead of a silent `ok`.
+    """
+    system = platform.system()
+    detail = f"{system} {platform.machine()}, {os.cpu_count()} cpus"
+    if system == "Linux":
+        return _check("platform", True, detail)
+    return _check(
+        "platform",
+        False,
+        f"{detail}; capture and playback work, but the virtual microphone is "
+        "Linux-only (see docs/TROUBLESHOOTING.md#platforms)",
+        warn=True,
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Commands
 # --------------------------------------------------------------------------- #
@@ -907,7 +927,7 @@ def _doctor_checks(cfg: Config) -> list[tuple[str, str, str]]:
     rows: list[tuple[str, str, str]] = []
     py = sys.version_info
     rows.append(_check("python", py >= (3, 10), f"{py.major}.{py.minor}.{py.micro}"))
-    rows.append(_check("platform", True, f"{platform.system()} {platform.machine()}, {os.cpu_count()} cpus"))
+    rows.append(_platform_check())
     from .licensing import detect
 
     position = detect()

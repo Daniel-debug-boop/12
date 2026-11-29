@@ -167,9 +167,24 @@ aivoice config              # print effective config
 aivoice setup              # first-run wizard (devices, TTS/LLM checks, config)
 aivoice consent grant --reference ref.wav --backend expressive-worker:openvoice-runner --yes
 aivoice consent list       # cloning consent ledger (see docs/SETUP.md)
+aivoice consent verify     # check the ledger's SHA-256 chain is intact
 aivoice glossary --text "i has went to kubernetes"
+aivoice upgrade            # migrate an existing config to the current schema
+aivoice license            # GPL/MIT obligations of this install
+aivoice privacy            # what this install stores; --purge deletes it
 aivoice support            # redacted diagnostics bundle for a support ticket
 ```
+
+Operational notes:
+
+* `aivoice run` and `aivoice inbound` take an exclusive lock on the data root, so
+a second pipeline exits instead of publishing into the same virtual mic.
+* `aivoice download` needs `--accept-model-terms` before it will fetch the Gemma
+weights; the other model groups are not gated.
+* Set `runtime.metrics_http=127.0.0.1:9109` to serve Prometheus metrics while
+the pipeline runs (loopback only), alongside `logs/metrics.jsonl`.
+* A release artifact can be checked with `sha256sum -c SHA256SUMS` and
+`gh attestation verify`; see [docs/SETUP.md](docs/SETUP.md#verifying-a-release-artifact).
 
 For a reproducible Discord/live-voice test and acceptance checklist, see
 [`docs/LIVE_TESTING.md`](docs/LIVE_TESTING.md).
@@ -439,6 +454,8 @@ AIVOICE_ROOT=/home/me/voice aivoice download
 aivoice run --profile fast_call
 
 # 2) Docker (CPU, models baked in by default)
+#    or pull the image `main` builds and pushes to GHCR:
+#    docker pull ghcr.io/<owner>/aivoice:latest
 docker build -t aivoice .
 docker build --build-arg WITH_MODELS=0 -t aivoice .   # slim: fetch on first start
 

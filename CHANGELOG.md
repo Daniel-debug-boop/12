@@ -4,6 +4,66 @@ All notable changes are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-11-29
+
+Commercial-hardening release: the code now records, gates and checks the things
+a buyer's reviewer asks about, and the gaps that were tracked in
+`docs/LAUNCH_READINESS.md` are closed on the engineering side.
+
+### Added
+
+- **`aivoice license`** and a `licensing` row in `aivoice doctor` report the
+  licence position of the running install (GPL combined work vs MIT only).
+  `scripts/install.sh --license-mode gpl|mit|auto` selects it at install time
+  and records the choice in the install manifest; `requirements-core.lock` is
+  the MIT-only dependency set.
+- **Model terms gate**: `aivoice download` refuses to fetch the Gemma weights
+  until the Gemma Terms are accepted, and records the acceptance under
+  `licenses/model-terms.json`. `--accept-model-terms` accepts non-interactively.
+- **`aivoice consent verify`**: the consent ledger is now an append-only,
+  SHA-256 hash chain with revocation tombstones, and `verify` reports the first
+  tampered or missing entry instead of trusting the file.
+- **`aivoice privacy [--purge] [--include-consent] [--dry-run] [--json]`** shows
+  what this install stores on disk and deletes logs, saved audio and transcripts
+  on request. The consent ledger is only removed when `--include-consent` is
+  passed.
+- **`aivoice upgrade`** migrates an existing config to the current schema. The
+  config carries `schema_version` (now `2`); a config written by a newer release
+  is refused instead of silently misread, and migrations are textual so
+  comments survive. A `.bak` copy is written next to the original.
+- **`runtime.metrics_http`** serves Prometheus metrics on a loopback port while
+  the pipeline runs, alongside the existing JSONL sink.
+- **Single-instance guard**: a second `aivoice run`/`aivoice inbound` on the same
+  data root exits with a clear message instead of publishing into the same
+  virtual mic.
+- **Device opens retry**: a capture device that is busy for a moment no longer
+  aborts the run (`aivoice/audio/reconnect.py`).
+- **Real-model end-to-end regression suite** (`tests/test_e2e_real_models.py`,
+  `.github/workflows/e2e.yml`): downloads the real models on a schedule, runs a
+  golden WAV through the pipeline and fails on word-error-rate and latency
+  thresholds. It is off the pull-request path and skips when the models are
+  absent.
+
+### Changed
+
+- **CI is reproducible and auditable**: every action is pinned to a commit SHA
+  with Dependabot keeping them current; releases attach a Sigstore build
+  provenance attestation; `main` also builds and pushes a container image to
+  GHCR; a macOS job runs the non-audio tests and the wheel install.
+- `aivoice doctor` reports `platform` as a warning, not a silent `ok`, when the
+  virtual microphone is not available on that OS.
+- Unexpected internal errors print one `error:` line with a `AIVOICE_DEBUG=1`
+  opt-in traceback instead of a raw stack trace.
+- `docs/BENCHMARK.md` carries the latency SLO and the numbers the end-to-end
+  job enforces.
+
+### Fixed
+
+- A config edited by a newer release is rejected with an upgrade hint rather
+  than parsed with fields silently dropped.
+- Re-granting or revoking consent no longer collides with an earlier record for
+  the same reference file.
+
 ## [1.2.0] - 2026-11-29
 
 ### Added

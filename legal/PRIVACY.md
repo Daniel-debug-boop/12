@@ -2,7 +2,7 @@
 
 > **Template, not legal advice.** Replace `[BRACKETED]` values and have counsel
 > review it before publishing. The technical statements below are true of
-> AIVoice 1.1.0 as shipped; keep them true or update this file.
+> AIVoice 1.3.0 as shipped; keep them true or update this file.
 
 **Last updated:** [DATE]
 **Controller:** [COMPANY LEGAL NAME], [ADDRESS], [CONTACT EMAIL]
@@ -37,6 +37,11 @@ backends you configure yourself are outside this policy.
 * Metrics rotate with the log file you configure and contain timings only.
 * `aivoice support` bundles exclude audio, transcripts, model weights and
   credentials; they include paths, device names and doctor results.
+* `aivoice privacy` prints exactly what this install stores, and
+  `aivoice privacy --purge` deletes the retained logs and saved audio
+  (`--dry-run` previews it). The voice-cloning consent ledger is kept because
+  deleting it is irreversible; `--include-consent` removes it too and states
+  that cloning will need a new grant.
 
 ## Your responsibilities as a user
 

@@ -63,3 +63,36 @@ Clause-level streaming means the numbers above are time-to-**first** audio; the
 remaining clauses are synthesized while earlier ones play. The LLM is the
 dominant remaining cost for turns that actually need a rewrite. Short replies
 skip it entirely via the fast-skip guard.
+
+## SLO
+
+The budget below is what the scheduled real-model job
+(`tests/test_e2e_real_models.py`, `.github/workflows/e2e.yml`) enforces. It is
+a **regression gate**, not a product promise: the thresholds sit above the
+measured numbers so a legitimate dependency bump does not fail, while a
+regression that would make the product unsellable does.
+
+| Metric | SLO target | Gate (fails the run) | Reference |
+|---|---|---|---|
+| Transcription + rewrite accuracy | WER ≤ 0.20 on the golden clip | WER ≤ 0.35 | no recorded run yet — the job needs the model weights |
+| TTS latency, one clause | p95 ≤ 800 ms | p95 ≤ 2500 ms | p95 424 ms (bench, above) |
+| Whole-file pipeline (golden WAV) | ≤ 8 s | ≤ 20 s | ~4 s composed from the stage p95s, for ~8.5 s of input |
+| First-audio latency on a live call | p95 ≤ 2.5 s (rewrite turn) | not gated — needs a microphone | ~2.1–3.1 s (estimate, below) |
+
+The first three rows run on every scheduled E2E run and on demand
+(`workflow_dispatch`, where the WER and latency budgets can be overridden with
+`max_wer` / `max_latency_ms`). The fourth row is an estimate composed from the
+per-stage numbers above and cannot be measured in CI, which has no audio
+hardware; treat it as a design target until it is recorded on a real call.
+
+The job is deliberately off the pull-request path: it downloads ~1 GB of real
+model weights, so PR CI stays offline and fast. A regression therefore surfaces
+on the schedule (or on a manual dispatch) rather than in the PR that caused it —
+run it on demand before a release, and after any dependency or model bump.
+
+### Re-baselining
+
+When a change is intentional and moves latency, update both this page and the
+workflow input so the record and the gate stay in step. Do not raise a gate to
+make a failing run green without a measured number on this page: an inflated
+budget turns the job into decoration.

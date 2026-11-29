@@ -106,6 +106,24 @@ def test_doctor_explains_how_to_fix_a_missing_configured_input():
     assert "aivoice devices" in input_check[2]
 
 
+def test_doctor_warns_that_the_virtual_mic_is_linux_only(monkeypatch):
+    monkeypatch.setattr(cli.platform, "system", lambda: "Darwin")
+
+    status, label, detail = cli._platform_check()
+
+    assert (status, label) == ("warn", "platform")
+    assert "Linux-only" in detail
+    assert "Darwin" in detail
+
+
+def test_doctor_accepts_linux_without_a_warning(monkeypatch):
+    monkeypatch.setattr(cli.platform, "system", lambda: "Linux")
+
+    status, label, _ = cli._platform_check()
+
+    assert (status, label) == ("ok", "platform")
+
+
 def test_doctor_json_output_is_valid_json(monkeypatch, capsys):
     monkeypatch.setattr(cli, "_cfg", lambda args: Config())
     monkeypatch.setattr(cli, "_doctor_checks", lambda cfg: [("warn", "sample", "detail")])

@@ -47,6 +47,7 @@ Useful flags:
 | `--skip-system-deps` | Continue even though prerequisites are missing |
 | `--skip-deps` | Skip the dependency install (reuse an existing venv) |
 | `--uninstall` | Remove the launcher, manifest and venv; the data root is kept |
+| `--license-mode gpl\|mit` | Link the GPL TTS engine (default) or install the MIT-only dependency set |
 
 CI runs `--check --simulate`, a real install into a temporary prefix, and the
 headless wizard on every push.
@@ -135,6 +136,58 @@ acknowledgment). Revoking takes effect on the next run.
 
 When cloning is active, AIVoice emits the synthetic-speech disclosure the EULA
 requires. Get the speaker's permission first; see [LEGAL.md](LEGAL.md).
+
+---
+
+## 4. Upgrading an existing install
+
+Upgrading is two steps, in either order:
+
+```bash
+bash scripts/install.sh        # refresh the venv, package and launcher
+aivoice upgrade                # migrate an older config to the current schema
+```
+
+The config carries a `schema_version`. Two things follow from that:
+
+* a config written by an **older** release is migrated by `aivoice upgrade`, a
+  textual edit that keeps your comments and formatting, validates the result
+  and leaves a `.bak` beside the original (`--dry-run` shows the change first);
+* a config written by a **newer** release is refused rather than half-read, so
+  a downgrade fails loudly instead of silently dropping settings.
+
+Re-running `aivoice setup` is always safe: existing values are kept as the
+defaults and a second run produces identical bytes.
+
+---
+
+## Verifying a release artifact
+
+A tagged release publishes the wheel, the sdist, `SHA256SUMS`, a CycloneDX
+`sbom.cdx.json` and a Sigstore build provenance attestation for each of them.
+
+```bash
+sha256sum -c SHA256SUMS                                   # integrity
+gh attestation verify dist/aivoice-*.whl --repo <owner>/<repo>   # provenance
+```
+
+The checksum proves the file matches the one listed; the attestation proves
+*which workflow in which repository at which commit* produced it, which is what
+a security review asks for when the release account itself could be compromised.
+
+### Container image
+
+`main` also builds the image and pushes it to the GitHub Container Registry on
+every merge (tags `latest` and `sha-<short>`):
+
+```bash
+docker pull ghcr.io/<owner>/aivoice:latest
+docker run --rm ghcr.io/<owner>/aivoice doctor --json
+```
+
+It is the same Dockerfile as a local build, so it carries the same licensing
+header: the default image links `piper-tts` (GPL-3.0-or-later). Read
+[LEGAL.md](LEGAL.md) before redistributing it.
 
 ---
 

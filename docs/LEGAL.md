@@ -107,10 +107,19 @@ deliberately excludes audio, transcripts, model weights and credentials.
 
 ## 6. Release checklist
 
-- [ ] GPL position chosen (A, B or C) and recorded
-- [ ] `NOTICE` shipped and Gemma terms accepted by the recipient flow
+- [ ] GPL position chosen (A, B or C) and recorded — `aivoice license` and the
+  `licensing` doctor row now report what the *build* actually carries, so the
+  answer is verifiable rather than remembered
+- [ ] `NOTICE` shipped and Gemma terms accepted by the recipient flow — the
+  download gate records the acceptance (`licenses/model-terms.json`), but the
+  flow-down of §3.2 into **your** EULA is still a legal task
 - [ ] Every bundled voice checked against the commercial-use list
 - [ ] EULA carries the Gemma use restrictions and an AI-disclosure clause
-- [ ] Privacy policy published
+- [ ] Privacy policy published (`legal/PRIVACY.md` is a template; the technical
+  statements in it are true of 1.3.0, including `aivoice privacy --purge`)
 - [ ] `pip-audit` clean; SBOM attached to the release
+- [ ] Release artifacts carry a build provenance attestation
+  (`gh attestation verify`, see [SETUP.md](SETUP.md#verifying-a-release-artifact))
+- [ ] Container image, if redistributed, respects the recorded GPL position
 - [ ] `aivoice doctor` and `aivoice selftest` pass on the target platform
+  (doctor now warns off Linux if the virtual mic is unavailable)

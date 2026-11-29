@@ -377,7 +377,7 @@ If that doesn't help, check the version:
 
 ```bash
 aivoice --version
-# should say aivoice 1.2.0
+# should say aivoice 1.3.0
 ```
 
 If it says "no such command", the entry point may be mis-configured in
@@ -414,3 +414,66 @@ field-tuned values. This repository has no recorded live-call session that
 validates them, so treat the table as the tuning surface, not as recommended
 settings. If endpointing misbehaves, note the timestamp from the log under
 `logs/` and attach `aivoice support` output before changing numbers.
+
+---
+
+## 14. "another instance is already running"
+
+Only one pipeline may hold a data root at a time. Two instances both publish
+into `AI_Virtual_Mic` and write the same log, which sounds like garbled audio
+rather than like a collision, so `aivoice run` and `aivoice inbound` take an
+exclusive lock and the second one exits:
+
+```
+error: another aivoice pipeline is already running on <data root> (pid 12345)
+```
+
+Fix the cause, not the symptom:
+
+* if a pipeline is genuinely running, use it (or stop it with Ctrl-C);
+* if a previous run was killed hard, the lock is released by the OS when that
+  process died - re-run and it will succeed;
+* if you really need two pipelines, give each its own data root with
+  `AIVOICE_ROOT=/path/to/other aivoice run`.
+
+## 15. "config was written by a newer version" / upgrade after update
+
+Configs carry a `schema_version`. On a downgrade or a mixed install you can see
+one of:
+
+```
+error: config schema 3 is newer than this release supports (2); upgrade aivoice
+```
+
+That is deliberate: reading a newer config with an older release would silently
+drop the settings it does not know about. Either update the package
+(`bash scripts/install.sh`) or run the older release against a copy of the
+config.
+
+When you upgrade, migrate the existing file instead of editing it by hand:
+
+```bash
+aivoice upgrade --dry-run   # show what would be rewritten
+aivoice upgrade             # rewrite in place, keeping comments, write <file>.bak
+```
+
+The migrated file is parsed and validated before it replaces the original, so a
+failed migration leaves your config untouched.
+
+## 16. Model downloads refuse to start: "Gemma Terms not accepted"
+
+The LLM weights are not MIT; they carry the Gemma Terms of Use. `aivoice
+download` therefore refuses the `llm` group until the terms are accepted, and
+records the acceptance (with a UTC timestamp and the terms version) under
+`licenses/model-terms.json` in the data root.
+
+The message names the two ways forward:
+
+```bash
+aivoice download --accept-model-terms   # non-interactive, scripts and CI
+```
+
+or run `aivoice download` in a terminal and answer the prompt. Other groups
+(`stt`, `tts`, `vad`, `kokoro`) are not gated and can be fetched immediately. If
+you do not want the LLM at all, `--profile fast_call` and `--mode passthrough`
+run without it and need nothing accepted.
