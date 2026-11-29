@@ -52,6 +52,11 @@ All notable changes are recorded here. The format follows
 - Ctrl-D (or Ctrl-C) at the `aivoice consent grant` prompt now refuses with
   `consent not recorded` and exit `1`; it used to raise `EOFError` and print a
   traceback.
+- `scripts/install.sh --uninstall` removes the launcher, manifest and private
+  venv, leaving the data root (config, models, consent records) untouched.
+- Filesystem errors (permission denied, read-only data root) are reported as a
+  one-line error with a hint instead of a traceback; `AIVOICE_DEBUG=1` restores
+  the traceback for bug reports.
 - The release workflow validates the artifacts it will publish (`twine check`),
   asserts every uploaded file exists, and scopes job permissions to what each
   job needs. The CI lint job now runs `actionlint` on every workflow file, so a

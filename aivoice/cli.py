@@ -1174,6 +1174,18 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("\ninterrupted", file=sys.stderr)
         return 130
+    except OSError as exc:
+        # Permission denied, disk full, missing directory: a user-facing problem,
+        # not a crash. AIVOICE_DEBUG=1 keeps the traceback for bug reports.
+        if os.environ.get("AIVOICE_DEBUG"):
+            raise
+        print(f"error: {exc}", file=sys.stderr)
+        print(
+            "  hint: check that AIVOICE_ROOT and the output path are writable; "
+            "run `aivoice support` for a diagnostics bundle",
+            file=sys.stderr,
+        )
+        return 1
 
 
 if __name__ == "__main__":  # pragma: no cover

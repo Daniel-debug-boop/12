@@ -45,6 +45,7 @@ Useful flags:
 | `--no-piper` | Skip the GPL TTS engine (use Kokoro or `espeak` instead) |
 | `--skip-system-deps` | Continue even though prerequisites are missing |
 | `--skip-deps` | Skip the dependency install (reuse an existing venv) |
+| `--uninstall` | Remove the launcher, manifest and venv; the data root is kept |
 
 CI runs `--check --simulate`, a real install into a temporary prefix, and the
 headless wizard on every push.

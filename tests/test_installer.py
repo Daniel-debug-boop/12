@@ -86,6 +86,45 @@ def test_plain_run_with_missing_prereqs_exits_2(tmp_path: Path) -> None:
     assert not prefix.exists()
 
 
+def test_uninstall_removes_only_what_the_installer_created(tmp_path: Path) -> None:
+    prefix = tmp_path / "prefix"
+    (prefix / "bin").mkdir(parents=True)
+    (prefix / "bin" / "aivoice").write_text("#!/bin/sh\n")
+    (prefix / "share" / "aivoice").mkdir(parents=True)
+    (prefix / "share" / "aivoice" / "install.json").write_text("{}")
+    (prefix / "lib" / "aivoice" / "venv" / "bin").mkdir(parents=True)
+    data_root = prefix / "data"
+    data_root.mkdir()
+    (data_root / "keep.yaml").write_text("x")
+
+    result = _run("--uninstall", "--prefix", str(prefix))
+
+    assert result.returncode == 0, result.stderr
+    assert not (prefix / "bin" / "aivoice").exists()
+    assert not (prefix / "share" / "aivoice").exists()
+    assert not (prefix / "lib" / "aivoice" / "venv").exists()
+    assert (data_root / "keep.yaml").exists(), "uninstall must not delete user data"
+
+
+def test_uninstall_is_idempotent(tmp_path: Path) -> None:
+    prefix = tmp_path / "empty"
+    result = _run("--uninstall", "--prefix", str(prefix))
+    assert result.returncode == 0, result.stderr
+    assert "nothing to uninstall" in result.stdout
+
+
+def test_uninstall_ignores_missing_prerequisites(tmp_path: Path) -> None:
+    """Removing an install must work on a machine that no longer has the prereqs."""
+    if _run("--check").returncode == 0:
+        return
+    prefix = tmp_path / "p"
+    (prefix / "bin").mkdir(parents=True)
+    (prefix / "bin" / "aivoice").write_text("x")
+    result = _run("--uninstall", "--prefix", str(prefix))
+    assert result.returncode == 0, result.stderr
+    assert not (prefix / "bin" / "aivoice").exists()
+
+
 def test_unknown_option_is_rejected() -> None:
     result = _run("--definitely-not-an-option")
     assert result.returncode == 2

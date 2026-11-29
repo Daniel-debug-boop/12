@@ -4,6 +4,7 @@
 #   bash scripts/install.sh          # detect, install, create the launcher
 #   bash scripts/install.sh --check  # only report what is missing (exit 2 if so)
 #   bash scripts/install.sh --dry-run
+#   bash scripts/install.sh --uninstall  # remove the install (data root is kept)
 #
 # It installs into $PREFIX (default ~/.local) with a private virtualenv, so no
 # sudo is needed for the Python part. System packages cannot be installed
@@ -20,6 +21,7 @@ VENV="${AIVOICE_VENV:-}"
 VENV_EXPLICIT=0
 PYTHON_BIN="${AIVOICE_PYTHON:-}"
 SIMULATE=0; CHECK_ONLY=0; DRY_RUN=0; SKIP_SYSTEM=0; SKIP_DEPS=0; WITH_PIPER=1; ASSUME_YES=0
+UNINSTALL=0
 MISSING=0
 MISSING_LIST=()
 
@@ -38,7 +40,8 @@ while [[ $# -gt 0 ]]; do
     --skip-deps)          SKIP_DEPS=1 ;;
     --no-piper)           WITH_PIPER=0 ;;
     --yes|-y)             ASSUME_YES=1 ;;
-    -h|--help)            sed -n '2,16p' "$0"; exit 0 ;;
+    --uninstall)          UNINSTALL=1 ;;
+    -h|--help)            sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "install.sh: unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -50,6 +53,21 @@ if [[ $VENV_EXPLICIT -eq 0 ]]; then
 fi
 
 info() { printf '\033[32m==>\033[0m %s\n' "$*"; }
+
+# Uninstall needs no Python, no audio and no network: remove exactly what this
+# script creates, and leave the data root (config, models, consent ledger).
+if [[ $UNINSTALL -eq 1 ]]; then
+  did=0
+  for target in "$PREFIX/bin/aivoice" "$PREFIX/share/aivoice"; do
+    if [[ -e $target ]]; then rm -rf -- "$target"; info "removed $target"; did=1; fi
+  done
+  if [[ -e $VENV ]]; then rm -rf -- "$VENV"; info "removed $VENV"; did=1; fi
+  rmdir -- "$PREFIX/lib/aivoice" 2>/dev/null || true
+  if [[ $did -eq 1 ]]; then info "uninstalled AIVoice from $PREFIX"
+  else info "nothing to uninstall at $PREFIX"; fi
+  echo "  your data root (config, models, consent records) was left untouched."
+  exit 0
+fi
 warn() { printf '\033[33m!!\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }

@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
 import pytest
 
 from aivoice import cli
+
+REPO = Path(__file__).resolve().parents[1]
 
 
 def test_version_exits_cleanly(capsys) -> None:
@@ -104,3 +109,37 @@ def test_support_writes_a_bundle(tmp_path: Path, capsys) -> None:
 def test_unknown_key_override_is_reported(capsys) -> None:
     assert cli.main(["config", "--set", "nope.nope=1"]) == 1
     assert "error:" in capsys.readouterr().err
+
+
+def _run_with_root(root: Path, *args: str, debug: bool = False) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "AIVOICE_ROOT": str(root)}
+    env.pop("AIVOICE_DEBUG", None)
+    if debug:
+        env["AIVOICE_DEBUG"] = "1"
+    return subprocess.run(
+        [sys.executable, "-m", "aivoice", *args],
+        cwd=REPO,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+def test_filesystem_error_is_a_clean_message_not_a_traceback(tmp_path: Path) -> None:
+    blocker = tmp_path / "blocker"
+    blocker.write_text("a file where a directory is expected")
+    result = _run_with_root(blocker / "nested", "support")
+    assert result.returncode == 1
+    assert "Traceback" not in result.stderr, result.stderr
+    assert "error:" in result.stderr
+    assert "hint:" in result.stderr
+
+
+def test_debug_env_keeps_the_traceback_for_bug_reports(tmp_path: Path) -> None:
+    blocker = tmp_path / "blocker"
+    blocker.write_text("a file where a directory is expected")
+    result = _run_with_root(blocker / "nested", "support", debug=True)
+    assert result.returncode == 1
+    assert "Traceback" in result.stderr
