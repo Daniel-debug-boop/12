@@ -1,6 +1,8 @@
 # AIVoice default configuration.
 # Every key can be overridden with AIVOICE__SECTION__KEY=value or --set section.key=value.
 # Paths are relative to the repository root unless absolute.
+# `aivoice upgrade` migrates an older file (comments are preserved).
+schema_version: 2
 
 audio:
   input_device: null          # null = system default; or a substring, e.g. "USB" / "MacBook"

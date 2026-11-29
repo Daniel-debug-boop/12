@@ -54,6 +54,11 @@ DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config" / "default.yaml"
 
 VALID_MODES = ("assistant", "translate", "passthrough")
 
+# Bumped when a key is renamed, moved or removed. `aivoice upgrade` migrates an
+# older file; loading a file from a newer schema fails with instructions instead
+# of silently dropping the options it does not know.
+CONFIG_SCHEMA_VERSION = 2
+
 
 # --------------------------------------------------------------------------- #
 # Sections
@@ -249,6 +254,7 @@ class RuntimeConfig:
 
 @dataclass
 class Config:
+    schema_version: int = CONFIG_SCHEMA_VERSION
     audio: AudioConfig = field(default_factory=AudioConfig)
     vad: VadConfig = field(default_factory=VadConfig)
     denoise: DenoiseConfig = field(default_factory=DenoiseConfig)
@@ -266,6 +272,13 @@ class Config:
         return p if p.is_absolute() else (PROJECT_ROOT / p)
 
     def validate(self) -> Config:
+        if self.schema_version > CONFIG_SCHEMA_VERSION:
+            raise ConfigError(
+                f"config schema {self.schema_version} is newer than this build "
+                f"({CONFIG_SCHEMA_VERSION})",
+                hint="upgrade the package (bash scripts/install.sh), or run `aivoice upgrade` "
+                "after upgrading to migrate an older file",
+            )
         if self.runtime.mode not in VALID_MODES:
             raise ConfigError(
                 f"runtime.mode={self.runtime.mode!r} invalid", hint=f"use one of {VALID_MODES}"

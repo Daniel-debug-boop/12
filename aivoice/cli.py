@@ -144,6 +144,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.add_argument("-o", "--output", default=None, help="output .zip path")
 
+    up = sub.add_parser(
+        "upgrade", parents=[common], help="migrate a config file to the current schema"
+    )
+    up.add_argument("--dry-run", action="store_true", help="report what would change")
+
     lic = sub.add_parser(
         "license", parents=[common], help="report the licence obligations of this install"
     )
@@ -461,6 +466,21 @@ def cmd_download(args) -> int:
 def cmd_config(args) -> int:
     cfg = _cfg(args)
     print(dump_config(cfg), end="")
+    return 0
+
+
+def cmd_upgrade(args) -> int:
+    """Migrate an existing config file; the package is refreshed by the installer."""
+    from .config import DEFAULT_CONFIG_PATH
+    from .config_migrate import migrate_file
+
+    target = args.config or DEFAULT_CONFIG_PATH
+    try:
+        result = migrate_file(target, dry_run=args.dry_run)
+    except AIVoiceError as exc:
+        return _fail(exc)
+    print(result.describe())
+    print("the package itself is upgraded by re-running: bash scripts/install.sh")
     return 0
 
 
@@ -1194,6 +1214,7 @@ def main(argv: list[str] | None = None) -> int:
         "profile": cmd_profile, "packs": cmd_packs, "download": cmd_download,
         "config": cmd_config, "glossary": cmd_glossary, "support": cmd_support,
         "setup": cmd_setup, "consent": cmd_consent, "license": cmd_license,
+        "upgrade": cmd_upgrade,
     }
     try:
         return handlers[args.cmd](args)
