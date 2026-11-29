@@ -131,9 +131,15 @@ class Pipeline:
         log.info("models ready in %.1f s", time.perf_counter() - t0)
         return self
 
-    def start(self) -> Pipeline:
+    def start(self, *, capture: Any = None, player: Any = None) -> Pipeline:
+        """Start the live path.
+
+        ``capture``/``player`` replace the PortAudio objects, which is how the
+        simulated microphone (and its stress harness) runs the exact same
+        threads and queues on a machine without a sound card.
+        """
         if self.cfg.runtime.mode == "passthrough":
-            return self._start_passthrough()
+            return self._start_passthrough(capture=capture, player=player)
         self.prepare()
         if self.cfg.runtime.ptt:
             self._segmenter = PttSegmenter(
@@ -145,12 +151,13 @@ class Pipeline:
             self._segmenter = build_segmenter(
                 self.cfg.vad, self.cfg.audio.capture_rate, on_speech_start=self._on_speech_start
             )
-        self.player = open_player(self.cfg.audio, samplerate=self.synthesizer.cfg.sample_rate)
-        choice = resolve_input(self.cfg.audio)
+        self.player = (
+            player
+            if player is not None
+            else open_player(self.cfg.audio, samplerate=self.synthesizer.cfg.sample_rate)
+        )
         self._t0 = time.perf_counter()
-        self.capture = AudioCapture(
-            self.cfg.audio, self._on_frame, device=choice.index
-        ).start()
+        self.capture = self._open_capture(capture)
         for target, name in (
             (self._vad_worker, "aivoice-vad"),
             (self._stt_worker, "aivoice-stt"),
@@ -283,6 +290,17 @@ class Pipeline:
     # ------------------------------------------------------------------ #
     # Capture / VAD
     # ------------------------------------------------------------------ #
+    def _open_capture(self, capture: Any = None) -> Any:
+        """Open the simulated source if given, else the real input device."""
+        if capture is not None:
+            return capture.start()
+        choice = resolve_input(self.cfg.audio)
+        return AudioCapture(self.cfg.audio, self._on_frame, device=choice.index).start()
+
+    def feed_frame(self, frame: np.ndarray) -> None:
+        """Push one capture block, as the PortAudio callback would."""
+        self._on_frame(np.asarray(frame, dtype=np.float32))
+
     def _on_frame(self, frame: np.ndarray) -> None:
         try:
             self._frame_q.put_nowait(frame)
@@ -571,17 +589,23 @@ class Pipeline:
     # ------------------------------------------------------------------ #
     # Passthrough mode
     # ------------------------------------------------------------------ #
-    def _start_passthrough(self) -> Pipeline:
+    def _start_passthrough(self, *, capture: Any = None, player: Any = None) -> Pipeline:
         log.info("passthrough mode: denoise only, no STT/LLM/TTS")
-        self.player = open_player(self.cfg.audio, samplerate=48000)
-        choice = resolve_input(self.cfg.audio)
+        self.player = player if player is not None else open_player(self.cfg.audio, samplerate=48000)
 
         def on_frame(frame: np.ndarray) -> None:
             if self.player is None:
                 return
             self.player.play(frame, self.cfg.audio.capture_rate)
 
-        self.capture = AudioCapture(self.cfg.audio, on_frame, device=choice.index).start()
+        if capture is not None:
+            # A simulated source is already paced; route its blocks to the player.
+            capture.on_frame = on_frame
+            self.capture = capture.start()
+        else:
+            self.capture = AudioCapture(
+                self.cfg.audio, on_frame, device=resolve_input(self.cfg.audio).index
+            ).start()
         return self
 
     # ------------------------------------------------------------------ #

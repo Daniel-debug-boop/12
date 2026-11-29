@@ -26,3 +26,6 @@ coverage.xml
 .env
 *.swp
 .DS_Store
+# Dropped audio corpora for the simulated-mic harness (NOIZEUS, etc.)
+content/
+models

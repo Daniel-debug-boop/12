@@ -4,6 +4,21 @@ All notable changes are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Simulated microphone** (`aivoice.audio.sim.SimulatedMic`): feeds a WAV or a
+  locally synthesised 120 s cadence into the live pipeline at wall-clock pace,
+  so the real VAD/denoise/STT/TTS threads run on a machine without `/dev/snd`.
+- **`scripts/stress_simulated_mic.py`**: picks up a NOIZEUS-style `.wav`/`.zip`
+  from `/content` (or synthesises audio), runs one or more concurrent mics, and
+  enforces an RSS ceiling that stops the run before it is crossed. Exits 3 when
+  the guard trips. Results in `docs/SIMULATED_MIC.md`.
+- `Pipeline.start(capture=..., player=...)` and `Pipeline.feed_frame()` accept
+  an injected source, which is what the harness uses; production device
+  behaviour is unchanged.
+
 ## [1.3.0] - 2026-11-29
 
 Commercial-hardening release: the code now records, gates and checks the things
