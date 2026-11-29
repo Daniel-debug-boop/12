@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -21,6 +22,8 @@ from ..errors import ModelMissingError, StageError
 log = logging.getLogger(__name__)
 
 _FEWSHOT = ""  # kept for backwards compatibility with older configs
+_WORD_RE = re.compile(r"[^\W_]+(?:['’][^\W_]+)?", re.UNICODE)
+_MIN_REWRITE_COVERAGE = 0.78
 
 
 def clean_llm_text(text: str) -> str:
@@ -34,6 +37,16 @@ def clean_llm_text(text: str) -> str:
     if len(t) >= 2 and t[0] in "\"'“”" and t[-1] in "\"'“”":
         t = t[1:-1].strip()
     return t
+
+
+def rewrite_preserves_content(source: str, output: str) -> bool:
+    """Reject rewrites that drop too many source words."""
+    source_words = Counter(word.casefold() for word in _WORD_RE.findall(source))
+    if not source_words:
+        return bool(output.strip())
+    output_words = Counter(word.casefold() for word in _WORD_RE.findall(output))
+    retained = sum((source_words & output_words).values())
+    return retained / sum(source_words.values()) >= _MIN_REWRITE_COVERAGE
 
 
 def _trim_runaway(output: str, source: str) -> str:
@@ -186,8 +199,11 @@ class Rewriter:
         t0 = time.perf_counter()
         raw = "".join(self.stream(text, mode=mode, target_language=target_language, should_stop=should_stop))
         out = _trim_runaway(clean_llm_text(raw), text)
+        if mode == "rewrite" and out and not rewrite_preserves_content(text, out):
+            log.warning("rejecting LLM rewrite with insufficient source-word retention")
+            out = text
         log.debug("LLM rewrite %.0f ms: %r -> %r", (time.perf_counter() - t0) * 1000, text[:60], out[:60])
         return out
 
 
-__all__ = ["Rewriter", "clean_llm_text"]
+__all__ = ["Rewriter", "clean_llm_text", "rewrite_preserves_content"]

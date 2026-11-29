@@ -33,9 +33,10 @@ finishes.
 │ LLM THREAD                                                                │
 │   guard.decide()  ── 5 ms budget ──▶ DROP | SKIP_LLM | REWRITE            │
 │   if REWRITE:                                                             │
-│     glossary.protect()  →  Gemma 3 1B streaming  →  chunker              │
-│     no masks: emit clause as soon as it is complete                       │
-│     has masks: wait for full output, validate, restore (or fall back)     │
+│     glossary.protect()  →  Gemma 3 1B streaming  →  content check         │
+│     rewrite: wait for full output; reject low source-word retention       │
+│     masks: validate/restore protected terms before emitting               │
+│   if TRANSLATE: stream complete clauses to TTS                             │
 └──────────────────────────────────┬───────────────────────────────────────┘
                                    │
 ┌──────────────────────────────────▼───────────────────────────────────────┐
@@ -97,8 +98,9 @@ grammatical" and the LLM runs.
   ~200 ms earlier.
 * A hard cap (`hard_max`) bounds the longest chunk.
 
-Result: for a 20-word sentence the first clause reaches TTS while the model is
-still writing clause two, cutting perceived latency roughly in half.
+For translations, a complete clause can reach TTS while the model is still
+writing later clauses. Grammar rewrites wait for the full output so source-word
+retention can be checked before anything is spoken.
 
 ---
 

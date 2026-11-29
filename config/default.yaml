@@ -67,8 +67,8 @@ tts:
   # Piper: ~10x faster than Kokoro on CPU. Kokoro is the fallback if missing.
   piper_model_path: models/piper/en_US-lessac-medium.onnx
   piper_config_path: models/piper/en_US-lessac-medium.onnx.json
-  piper_noise_scale: 0.667    # synthesis randomness
-  piper_noise_w_scale: 0.8    # phoneme-timing variation; raise for less flat speech
+  piper_noise_scale: 0.7      # subtle variation; no additional synthesis pass
+  piper_noise_w_scale: 0.9    # phoneme-timing variation for more natural pacing
   model_path: models/kokoro-v1.0.onnx
   voices_path: models/voices-v1.0.bin
   n_threads: 1                # ONNX intra-op threads for Kokoro
@@ -78,6 +78,9 @@ tts:
   sample_rate: 24000
   max_chars: 240
   first_chunk_min_chars: 12   # speak the first clause early
+  expressive_command: []     # optional OpenVoice/other WAV-producing command
+  expressive_min_cores: 4    # only route off the Piper fast path with CPU headroom
+  expressive_min_chars: 80   # also route emphatic text (e.g. "Really?!") when eligible
 
 inbound:
   enabled: false              # `aivoice inbound` turns this on

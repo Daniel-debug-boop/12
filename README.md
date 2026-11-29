@@ -1,8 +1,12 @@
-# AIVoice — Real-time CPU Voice Pipeline
+# AIVoice: Real-Time CPU Voice Pipeline
 
-**Physical mic → denoise → STT → grammar/translate → TTS → virtual microphone (`AI_Clean_Mic`)**
+A local speech pipeline that processes microphone audio and returns denoised,
+corrected or translated speech to a virtual microphone. It works with Zoom,
+Discord, Google Meet, Waydroid, browser calls and other applications that accept
+a microphone input.
 
-Works with Zoom, Discord, Meet, Waydroid, Chrome, Steam voice chat — any app that can select a microphone.
+**Pipeline:** microphone capture → denoising → speech recognition → optional
+text correction or translation → speech synthesis → virtual microphone.
 
 ```
 ┌─────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐    ┌───────────┐
@@ -14,7 +18,10 @@ Works with Zoom, Discord, Meet, Waydroid, Chrome, Steam voice chat — any app t
                                                             Glossary pins names/prices/times
 ```
 
-**No GPU needed.** Runs entirely on CPU (tested on 2 vCPU / 7 GB RAM). Real model footprint ~1.24 GB.
+The default configuration runs on CPU and requires no GPU. The reference
+environment is 2 vCPU with 7 GB RAM; latency depends on CPU allocation, audio
+length, and the selected models. Downloaded model files require approximately
+1.24 GB.
 
 ---
 
@@ -64,8 +71,8 @@ Or use the one-shot installer:
 | **STT** | faster-whisper tiny INT8 (beam=1) — ~1.3 s / 3 s audio on 2 vCPU. |
 | **Guard** | **5 ms** decision: drop filler, skip LLM for short/grammatical replies. |
 | **LLM** | Gemma 3 1B Instruct Q4_K_M — ~13 tok/s warm; `n_ctx=512`, `n_threads=2`, `max_tokens=32` on 2 vCPU. |
-| **TTS** | **Piper** medium ONNX (default) — ~0.4 s / clause (RTF ~0.1). Kokoro fp32 is the fallback voice. |
-| **Streaming** | Clause-level chunks → TTS starts while LLM is still generating. |
+| **TTS** | **Piper** medium ONNX (default), with configurable speed and prosody. Kokoro fp32 is the fallback voice. |
+| **Streaming** | Translation can stream by clause; grammar rewrites are checked for content loss before playback. |
 | **Glossary** | Exact/fuzzy repair + mask/restore so prices/names never disappear. |
 | **Barge-in** | Generation counter flushes playback + drops stale LLM tokens in <1 token. |
 | **Push-to-talk** | Socket / stdin / global key — exact boundaries, no silence guessing. |
@@ -73,6 +80,21 @@ Or use the one-shot installer:
 | **Packs** | Language/accent bundles (Urdu→English, etc.) as signed zip files. |
 | **Auto-profile** | Detects Discord/Zoom/Game and auto-tunes latency vs correctness. |
 | **Metrics** | Per-stage p50/p95 + JSONL sink for Grafana/Loki. |
+
+### Speech synthesis modes
+
+| Mode | Backend | Recommended use |
+|------|---------|-----------------|
+| **Fast** | Piper | Default for calls, gaming and Discord; clause streaming and punctuation-aware prosody. |
+| **Identity** | Optional OpenVoice V2 command | Longer or emphatic clauses when at least four CPUs are available. The command is opt-in and runs only when configured. |
+
+Piper remains active for the `discord`, `game` and `low_latency` profiles. In
+the default profile, an optional `tts.expressive_command` is selected only for
+long clauses or expressive punctuation, and only when the process can use at
+least `tts.expressive_min_cores` CPUs (4 by default). OpenVoice V2 transfers
+speaker timbre; it does not infer a speaker's emotion from the reference clip.
+The base TTS and punctuation provide the delivery. See
+[`config/clone.example.yaml`](config/clone.example.yaml) for hybrid setup.
 
 ---
 
@@ -96,6 +118,9 @@ aivoice config              # print effective config
 aivoice glossary --text "i has went to kubernetes"
 ```
 
+For a reproducible Discord/live-voice test and acceptance checklist, see
+[`docs/LIVE_TESTING.md`](docs/LIVE_TESTING.md).
+
 ---
 
 ## Configuration
@@ -116,6 +141,13 @@ aivoice run --set tts.voice=am_michael
 aivoice run --set vad.min_silence_ms=260 --set llm.enabled=false  # Discord low-latency
 AIVOICE__RUNTIME__MODE=translate aivoice run
 ```
+
+Piper's `length_scale` is derived from `tts.speed` (`length_scale = 1 / speed`);
+`tts.piper_noise_scale` and `tts.piper_noise_w_scale` make small prosody
+adjustments without an additional processing stage. The defaults are `0.7` and
+`0.9`. For optional identity routing, configure
+`tts.expressive_command` as shown in the clone example. Leave it empty to keep
+all synthesis on Piper.
 
 ---
 
@@ -141,7 +173,11 @@ In your app (Zoom, Discord, Meet, Waydroid, Chrome): **select "AI_Clean_Micropho
 
 ---
 
-## Latency (measured on 2 vCPU, 3.2 GHz, no GPU)
+## Reference latency
+
+The following are observed measurements on a 2-vCPU, 3.2 GHz CPU-only
+environment, not performance guarantees. Re-run `aivoice bench` on the target
+machine for local results.
 
 | Stage | p50 | p95 | Notes |
 |-------|-----|-----|-------|
@@ -152,9 +188,19 @@ In your app (Zoom, Discord, Meet, Waydroid, Chrome): **select "AI_Clean_Micropho
 | TTS (Piper medium) | 0.4 s | 0.5 s | per clause, RTF ~0.1x — no longer the bottleneck |
 | TTS (Kokoro fp32, fallback) | 3.4 s | 4.3 s | per clause, RTF ~1.1x |
 
-**End-to-end perceived latency is lower** because TTS starts on the first clause while the LLM is still generating the rest. With Piper, synthesis adds only ~0.4 s per clause instead of ~4 s.
+Translation can start Piper on the first clause while the LLM generates later
+text. Grammar rewrites are buffered until generation completes so AIVoice can
+reject outputs that drop too much source text; this adds rewrite latency but
+prevents the kind of omissions found in local testing. The optional OpenVoice
+command has materially higher startup and synthesis latency; use it selectively.
 
-**Honest CPU caveat:** On 2 vCPU the LLM remains the dominant cost (~1.8–2.0 s measured) for turns that need a rewrite. See [`docs/BENCHMARK.md`](docs/BENCHMARK.md) for the full 2-vCPU run and end-to-end estimates. Push-to-talk, the fast-skip guard, and `llm.n_ctx=512`/`max_tokens=32` cut short replies to roughly 1–2 s. The Kokoro int8 graph is **not** a fix here: on CPUs without VNNI it measures ~2.5× slower than fp32, which is why Piper is the default and fp32 Kokoro is the fallback.
+On the 2-vCPU reference environment, the LLM remains the dominant cost
+(~1.8–2.0 s measured) for turns that need a rewrite. See
+[`docs/BENCHMARK.md`](docs/BENCHMARK.md) for the full run and end-to-end
+estimates. Push-to-talk, fast-skip, and `llm.n_ctx=512` /
+`llm.max_tokens=32` reduce work for short replies. The Kokoro int8 graph is not
+recommended on CPUs without VNNI; it measured about 2.5× slower than fp32 in
+the reference tests.
 
 ---
 
@@ -217,52 +263,41 @@ A pack is a zip containing `pack.json` + optional `glossary.json`. Only allow-li
 
 ---
 
-## Zero-Shot Voice Cloning (command backend)
+## Optional OpenVoice V2 identity mode
 
-The TTS stage can delegate to *any* external cloner. Set `tts.backend: command`
-and give it an argv template; tokens `{text} {out} {ref} {cache} {lang} {voice}`
-are substituted per clause. The command must write a WAV to `{out}`.
+The hybrid configuration keeps Piper as the normal synthesis path and uses an
+optional external TTS command for selected clauses. The command receives
+`{text}`, `{out}`, `{ref}`, `{cache}`, `{lang}` and `{voice}` placeholders and
+must write a WAV to `{out}`. Configure `expressive_command` and the CPU/length
+thresholds in `tts`; routing is disabled when the command is empty.
 
-```yaml
-tts:
-  backend: command
-  voice_ref: voices/reference.wav        # ~10 s clip of the speaker to clone
-  embedding_cache: voices/openvoice/se.pt
-  command:
-    - examples/cloner_openvoice2.py
-    - --text {text}
-    - --out {out}
-    - --ref {ref}
-    - --cache {cache}
-    - --repo /opt/OpenVoice
-    - --config /opt/OpenVoice/config/openvoice_v2/openvoice_v2_config.json
-    - --ckpt /opt/checkpoints/tone_color_converter_v2.pth
-```
-
-`config/clone.example.yaml` ships this block ready to use:
+`config/clone.example.yaml` provides a hybrid template:
 
 ```bash
 aivoice run --config config/clone.example.yaml
 ```
 
-`examples/cloner_openvoice2.py` is a complete working backend built on OpenVoice
-V2 (tone-color conversion over an espeak-ng base TTS; swap in MeloTTS/ChatTTS via
-`--base-command`). The reference speaker's embedding is extracted once and cached
-in `{cache}`, then reused on every clause so only the tone-colour conversion runs
-per turn. Drop an existing OpenVoice `.pt` embedding at that path to skip
-extraction entirely. The same contract works for F5-TTS, Chatterbox, OpenVoice,
-etc. — the only requirement is *WAV out on `{out}`*.
+`examples/cloner_openvoice2.py` performs OpenVoice V2 tone-color conversion over
+an espeak-ng base utterance. A short reference clip supplies speaker identity;
+it does not itself provide emotion or stress cues. The base TTS and preserved
+punctuation determine delivery. The speaker embedding is cached, but the
+converter is loaded in a subprocess for each routed clause, so expect noticeably
+higher latency than Piper. Use this selectively and benchmark on the target
+machine. Other external models can use the same WAV-command interface.
+
+For applications that need every utterance cloned, the existing
+`tts.backend: command` plus `tts.command` settings still select a command
+backend unconditionally. That mode does not retain Piper's low-latency behavior.
 
 ### Piper vs Kokoro
 
 Piper is the default because it is ~10× faster (RTF ~0.1). The tradeoffs are
 real: Kokoro has richer breath/pitch inflection, one `voices-v1.0.bin` holding
-dozens of voices, and cleaner text normalization. Those are not dealbreakers for
-a 2-core virtual mic, especially once OpenVoice cloning replaces the stock
-voice. To recover some expressiveness with Piper, tune
-`tts.piper_noise_w_scale` (phoneme-timing variation; 0.8 default, try 0.9–1.0)
-and `tts.piper_noise_scale`. Switch back with `--set tts.backend=kokoro`, which
-keeps all Kokoro voices and voice-mixing available.
+dozens of voices, and cleaner text normalization. For a small prosody
+adjustment without another model pass, Piper uses `length_scale` (derived from
+`tts.speed`), `tts.piper_noise_scale` (default `0.7`) and
+`tts.piper_noise_w_scale` (default `0.9`). Switch to Kokoro with
+`--set tts.backend=kokoro`.
 
 ---
 
@@ -306,13 +341,18 @@ examples/
 config/
 ├── default.yaml         # all defaults
 └── glossary.json        # business terms
+docs/
+└── LIVE_TESTING.md      # live Discord/audio acceptance checklist
 tests/
 ├── test_config.py
 ├── test_guard.py
 ├── test_chunker.py
 ├── test_glossary.py
 ├── test_metrics.py
-└── test_audio.py
+├── test_audio.py
+├── test_llm.py
+└── test_tts.py
+.github/workflows/ci.yml # test and lint checks
 Dockerfile / docker-entrypoint.sh   # CPU container, models in /data
 models/                  # downloaded artifacts (~1.24 GB)
 ```

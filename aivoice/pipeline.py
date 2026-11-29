@@ -36,7 +36,7 @@ from .errors import AIVoiceError, ModelMissingError, StageError
 from .metrics import Metrics
 from .ptt import KeyListener, PttSegmenter, PttSocket, StdinToggle
 from .stages.denoise import build_denoiser
-from .stages.llm import Rewriter, clean_llm_text
+from .stages.llm import Rewriter, clean_llm_text, rewrite_preserves_content
 from .stages.stt import Transcriber
 from .stages.tts import Synthesizer
 from .text.chunker import SentenceChunker
@@ -458,7 +458,7 @@ class Pipeline:
                 self.metrics.record("llm_first_token_ms", (first_token_at - t0) * 1000)
             for chunk in chunker.feed(piece):
                 chunks.append(chunk)
-                if not has_masks:
+                if not has_masks and mode != "rewrite":
                     emitted_any = True
                     self._emit(job, chunk, source="llm")
 
@@ -483,14 +483,32 @@ class Pipeline:
                 if self._is_stale(job.generation):
                     break
             tail = chunker.flush()
-            for chunk in tail:
-                if not has_masks:
+            raw = " ".join([*chunks, *tail])
+            candidate = clean_llm_text(raw)
+            final = candidate or job.text
+            if mode == "rewrite":
+                source = "llm"
+                if not candidate or not rewrite_preserves_content(job.text, candidate):
+                    final = job.text
+                    source = "fallback"
+                    if candidate:
+                        self.metrics.counter("llm_rewrite_rejected")
+                        log.warning("[%d] using transcript after low-retention rewrite", job.id)
+                safe_chunker = SentenceChunker(
+                    min_chars=18,
+                    max_chars=min(110, self.cfg.tts.max_chars),
+                    first_min_chars=self.cfg.tts.first_chunk_min_chars,
+                )
+                output_chunks = safe_chunker.feed(final) + safe_chunker.flush()
+                for chunk in output_chunks:
+                    emitted_any = True
+                    self._emit(job, chunk, source=source)
+            else:
+                for chunk in tail:
                     emitted_any = True
                     self._emit(job, chunk, source="llm")
-            raw = " ".join([*chunks, *tail])
-            final = clean_llm_text(raw) or job.text
-            if not emitted_any and not self._is_stale(job.generation):
-                self._emit(job, job.text, source="fallback")
+                if not emitted_any and not self._is_stale(job.generation):
+                    self._emit(job, job.text, source="fallback")
         self.metrics.record("llm_ms", (time.perf_counter() - t0) * 1000)
         if self.cfg.runtime.print_transcript:
             print(f"  -> {final}", flush=True)
@@ -524,7 +542,9 @@ class Pipeline:
                 continue
             try:
                 t0 = time.perf_counter()
-                audio, sr = self.synthesizer.synthesize(job.text)
+                audio, sr = self.synthesizer.synthesize(
+                    job.text, profile=self.cfg.runtime.profile
+                )
                 if audio.size == 0 or self._is_stale(job.generation):
                     continue
                 if job.id not in self._first_audio_at:
@@ -636,7 +656,9 @@ class Pipeline:
             )
             pieces = chunks.feed(final) + chunks.flush()
             for piece in pieces:
-                a, asr = self.synthesizer.synthesize(piece)
+                a, asr = self.synthesizer.synthesize(
+                    piece, profile=self.cfg.runtime.profile
+                )
                 if a.size:
                     rendered.append(a)
                     out_sr = asr
@@ -660,7 +682,9 @@ class Pipeline:
         self.synthesizer.warmup()
         player = open_player(self.cfg.audio, wav_path=output_wav, samplerate=self.cfg.tts.sample_rate)
         try:
-            for audio, sr in self.synthesizer.synthesize_chunks(text):
+            for audio, sr in self.synthesizer.synthesize_chunks(
+                text, profile=self.cfg.runtime.profile
+            ):
                 player.play(audio, sr)
             player.wait_until_idle(timeout=max(5.0, len(text) / 8))
         finally:

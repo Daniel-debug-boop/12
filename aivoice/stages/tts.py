@@ -7,17 +7,23 @@ ONNX session is thread-pinned so it does not oversubscribe small CPUs. The
 int8 Kokoro graph is deliberately NOT the default: on CPUs without VNNI its
 ConvInteger kernels measure ~2.5x slower than fp32. `espeak-ng` is the
 emergency fallback so the pipeline still speaks when models are missing.
+An optional command backend can handle expressive/long clauses when CPU
+headroom is available, while Piper remains the default low-latency path.
 """
 
 from __future__ import annotations
 
 import io
 import logging
+import math
+import os
+import re
 import shutil
 import subprocess
 import tempfile
 import threading
 import time
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +35,37 @@ from ..text.chunker import split_text
 log = logging.getLogger(__name__)
 
 _FADE_S = 0.006
+_EXPRESSIVE_CUE = re.compile(r"!+|\?{2,}|\.{3,}|…")
+_LOW_LATENCY_PROFILES = {"low_latency", "discord", "game"}
+
+
+@lru_cache(maxsize=1)
+def available_cpu_count() -> int:
+    """Return CPUs available to this process, including container CPU quotas."""
+    counts: list[int] = []
+    try:
+        counts.append(len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        pass
+    process_cpu_count = getattr(os, "process_cpu_count", None)
+    if process_cpu_count is not None:
+        counts.append(int(process_cpu_count() or 1))
+    else:
+        counts.append(os.cpu_count() or 1)
+
+    try:
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()[:2]
+        if quota != "max":
+            counts.append(max(1, math.floor(int(quota) / int(period))))
+    except (OSError, ValueError, ZeroDivisionError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text())
+            if quota > 0 and period > 0:
+                counts.append(max(1, math.floor(quota / period)))
+        except (OSError, ValueError, ZeroDivisionError):
+            pass
+    return max(1, min(counts))
 
 
 def postprocess_audio(x: np.ndarray, sample_rate: int, *, peak: float = 0.95) -> np.ndarray:
@@ -153,7 +190,9 @@ class Synthesizer:
             log.warning("TTS warmup failed: %s", exc)
 
     # ------------------------------------------------------------------ #
-    def synthesize(self, text: str) -> tuple[np.ndarray, int]:
+    def synthesize(
+        self, text: str, *, profile: str = "balanced"
+    ) -> tuple[np.ndarray, int]:
         text = (text or "").strip()
         if not text or self.backend == "none":
             return np.zeros(0, dtype=np.float32), self._sr
@@ -162,7 +201,10 @@ class Synthesizer:
         if self.backend == "command":
             return self._command(text)
         if self.backend == "piper":
-            return self._piper_synthesize(text)
+            if self._use_expressive_backend(text, profile):
+                log.debug("routing expressive TTS text through configured command backend")
+                return self._command(text, command=self.cfg.expressive_command)
+            return self._piper_synthesize(text, profile=profile)
         self.load()
         assert self._kokoro is not None
         try:
@@ -181,25 +223,41 @@ class Synthesizer:
         y = postprocess_audio(np.asarray(samples, dtype=np.float32), int(sr))
         return y, int(sr)
 
-    def synthesize_chunks(self, text: str) -> list[tuple[np.ndarray, int]]:
+    def synthesize_chunks(
+        self, text: str, *, profile: str = "balanced"
+    ) -> list[tuple[np.ndarray, int]]:
         """Split overly long text so Kokoro does not degrade on monologues."""
         chunks = split_text(text, min_chars=20, max_chars=self.cfg.max_chars, hard_max=self.cfg.max_chars + 40)
         if not chunks:
             chunks = [text]
         out = []
         for c in chunks:
-            audio, sr = self.synthesize(c)
+            audio, sr = self.synthesize(c, profile=profile)
             if audio.size:
                 out.append((audio, sr))
         return out
 
+    def _use_expressive_backend(self, text: str, profile: str) -> bool:
+        if (
+            not self.cfg.expressive_command
+            or profile.lower() in _LOW_LATENCY_PROFILES
+            or available_cpu_count() < self.cfg.expressive_min_cores
+        ):
+            return False
+        return (
+            len(text) >= self.cfg.expressive_min_chars
+            or _EXPRESSIVE_CUE.search(text) is not None
+        )
+
     # ------------------------------------------------------------------ #
-    def _piper_synthesize(self, text: str) -> tuple[np.ndarray, int]:
+    def _piper_synthesize(
+        self, text: str, *, profile: str = "balanced"
+    ) -> tuple[np.ndarray, int]:
         from piper import SynthesisConfig
 
         self.load()
         if self._piper is None:  # load() may have fallen back to Kokoro
-            return self.synthesize(text)
+            return self.synthesize(text, profile=profile)
         speed = float(self.cfg.speed) or 1.0
         syn = SynthesisConfig(
             length_scale=1.0 / speed,
@@ -229,7 +287,9 @@ class Synthesizer:
         return y, sr
 
     # ------------------------------------------------------------------ #
-    def _command(self, text: str) -> tuple[np.ndarray, int]:
+    def _command(
+        self, text: str, *, command: list[str] | None = None
+    ) -> tuple[np.ndarray, int]:
         """Delegate to any external zero-shot cloner.
 
         The command must write a mono/stereo WAV to `{out}`. `{ref}` is a
@@ -238,8 +298,9 @@ class Synthesizer:
         """
         import soundfile as sf
 
-        if not self.cfg.command:
-            raise StageError("tts.backend=command but tts.command is empty")
+        command = self.cfg.command if command is None else command
+        if not command:
+            raise StageError("TTS command backend is configured but its command is empty")
         ref = self._path(self.cfg.voice_ref)
         cache = self._path(self.cfg.embedding_cache)
         values = {
@@ -254,7 +315,7 @@ class Synthesizer:
             out = Path(td) / "out.wav"
             values["out"] = str(out)
             try:
-                argv = [str(part).format(**values) for part in self.cfg.command]
+                argv = [str(part).format(**values) for part in command]
             except (KeyError, IndexError) as exc:
                 raise StageError(f"bad tts.command template: {exc}") from exc
             try:

@@ -18,6 +18,9 @@ def test_defaults_load():
     assert cfg.audio.block_ms == 32
     assert cfg.runtime.mode == "assistant"
     assert cfg.vad.backend == "silero"
+    assert cfg.tts.piper_noise_scale == 0.7
+    assert cfg.tts.piper_noise_w_scale == 0.9
+    assert cfg.tts.expressive_min_cores == 4
 
 
 def test_yaml_merge(tmp_path: Path):
@@ -27,6 +30,14 @@ def test_yaml_merge(tmp_path: Path):
     assert cfg.tts.voice == "am_michael"
     assert cfg.tts.speed == 1.15
     assert cfg.audio.capture_rate == 16000  # untouched default
+
+
+def test_hybrid_voice_config_loads():
+    cfg = load_config(config_mod.PROJECT_ROOT / "config" / "clone.example.yaml")
+
+    assert cfg.tts.backend == "piper"
+    assert cfg.tts.expressive_min_cores == 4
+    assert cfg.tts.expressive_command
 
 
 def test_env_override():
@@ -51,6 +62,11 @@ def test_unknown_key_is_rejected(tmp_path: Path):
 def test_bad_mode_rejected():
     with pytest.raises(ConfigError, match="runtime.mode"):
         load_config(overrides=["runtime.mode=shout"])
+
+
+def test_bad_expressive_threshold_rejected():
+    with pytest.raises(ConfigError, match="expressive routing thresholds"):
+        load_config(overrides=["tts.expressive_min_cores=0"])
 
 
 def test_silero_requires_32ms_blocks():

@@ -200,7 +200,9 @@ class InboundPipeline:
                 if self._stop.is_set():
                     break
                 t0 = time.perf_counter()
-                audio_out, sr = self.synthesizer.synthesize(chunk)
+                audio_out, sr = self.synthesizer.synthesize(
+                    chunk, profile=self.cfg.runtime.profile
+                )
                 self.metrics.record("inbound_tts_ms", (time.perf_counter() - t0) * 1000)
                 if audio_out.size:
                     assert self.player is not None

@@ -1,11 +1,11 @@
-# Zero-shot voice cloning via the `command` TTS backend.
+# Optional OpenVoice V2 identity mode alongside Piper's fast path.
 #
 #   aivoice run --config config/clone.example.yaml
 #
-# The OpenVoice V2 converter runs in a subprocess because it needs torch, which
-# AIVoice deliberately keeps out of the core install. The reference speaker's
-# embedding is extracted once and reused from `embedding_cache` on every clause,
-# so only the tone-colour conversion runs per turn.
+# Piper remains the default. On systems with at least four available CPU cores,
+# longer or emphatically punctuated clauses can use OpenVoice. Discord/game
+# profiles always stay on Piper. OpenVoice runs in a subprocess because it
+# requires torch, which AIVoice deliberately keeps out of the core install.
 #
 # One-time setup (see examples/cloner_openvoice2.py for details):
 #   pip install -v git+https://github.com/myshell-ai/OpenVoice
@@ -15,11 +15,13 @@
 # Paths below are examples; point repo/config/ckpt at your checkout.
 
 tts:
-  backend: command
+  backend: piper
   voice_ref: voices/reference.wav
   embedding_cache: voices/openvoice/se.pt   # cached target speaker embedding
   lang: en-us
-  command:
+  expressive_min_cores: 4
+  expressive_min_chars: 80
+  expressive_command:
     - examples/cloner_openvoice2.py
     - --text
     - "{text}"

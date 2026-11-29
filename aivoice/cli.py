@@ -543,7 +543,7 @@ def cmd_bench(args) -> int:
             "Hi, this is a latency benchmark for the voice pipeline. "
             "It checks denoising, speech recognition, grammar correction, and speech synthesis."
         )
-        y, sr = tts.synthesize(speech)
+        y, sr = tts.synthesize(speech, profile=cfg.runtime.profile)
         audio16 = resample(y, sr, 16000)
         write_wav("out/bench_input.wav", audio16, 16000)
         print(f"generated out/bench_input.wav with {cfg.tts.backend}")
@@ -555,7 +555,10 @@ def cmd_bench(args) -> int:
     results["denoise"] = benchmark(lambda: den.process(noisy, 16000), warmup=1, repeat=args.repeat)
     results["stt"] = benchmark(lambda: stt.transcribe(audio16), warmup=1, repeat=args.repeat)
     results["tts"] = benchmark(
-        lambda: tts.synthesize("The quarterly review is scheduled for Tuesday at four thirty."),
+        lambda: tts.synthesize(
+            "The quarterly review is scheduled for Tuesday at four thirty.",
+            profile=cfg.runtime.profile,
+        ),
         warmup=1, repeat=args.repeat,
     )
     if rewriter is not None:
@@ -634,7 +637,7 @@ def cmd_selftest(args) -> int:
         tts = Synthesizer(cfg.tts)
         tts.load()
         t0 = time.perf_counter()
-        y, sr = tts.synthesize(expected)
+        y, sr = tts.synthesize(expected, profile=cfg.runtime.profile)
         timings["tts_ms"] = (time.perf_counter() - t0) * 1000
         write_wav(out / "tts.wav", y, sr)
         checks.append(("tts synthesis", y.size > sr * 0.5, f"{len(y) / sr:.2f}s @ {sr}Hz"))
