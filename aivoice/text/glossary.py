@@ -83,11 +83,10 @@ class Glossary:
                     forms.append((form, term))
         forms.sort(key=lambda x: len(x[0]), reverse=True)
         self._forms = forms
+        self._mask_re: re.Pattern[str] | None = None
         if forms:
             alts = "|".join(re.escape(f) for f, _ in forms)
             self._mask_re = re.compile(rf"(?<![\w])(?:{alts})(?![\w])", re.IGNORECASE)
-        else:
-            self._mask_re = None
         self._case_sensitive = {t.canonical: t.case_sensitive for t in self.terms}
 
     # ------------------------------------------------------------------ #

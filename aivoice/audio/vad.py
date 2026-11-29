@@ -81,12 +81,12 @@ class SileroVad:
             x = np.pad(x, (0, need - x.size))
         elif x.size > need:
             x = x[:need]
-        x = x.reshape(1, -1)
+        x_in = x.reshape(1, -1)
         if self._mode == "state":
-            out = self.session.run(None, {"input": x, "state": self._state, "sr": self._sr})
+            out = self.session.run(None, {"input": x_in, "state": self._state, "sr": self._sr})
             self._state = out[1]
             return float(np.asarray(out[0]).reshape(-1)[0])
-        out = self.session.run(None, {"input": x, "h": self._h, "c": self._c, "sr": self._sr})
+        out = self.session.run(None, {"input": x_in, "h": self._h, "c": self._c, "sr": self._sr})
         self._h, self._c = out[1], out[2]
         return float(np.asarray(out[0]).reshape(-1)[0])
 

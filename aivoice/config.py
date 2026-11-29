@@ -171,8 +171,12 @@ class TtsConfig:
     # available as a fallback when the Piper voice is not downloaded.
     model_path: str = "models/kokoro-v1.0.onnx"
     voices_path: str = "models/voices-v1.0.bin"
-    piper_model_path: str = "models/piper/en_US-lessac-medium.onnx"
-    piper_config_path: str = "models/piper/en_US-lessac-medium.onnx.json"
+    # Default voice: en_US-joe-medium, whose training chain is CC0 (no
+    # attribution, commercial use permitted). The previous default
+    # (en_US-lessac-medium) derives from the Blizzard 2013 Lessac corpus, which
+    # excludes commercial use, so it is intentionally not the default.
+    piper_model_path: str = "models/piper/en_US-joe-medium.onnx"
+    piper_config_path: str = "models/piper/en_US-joe-medium.onnx.json"
     # Piper prosody knobs; these small adjustments add variation without
     # another synthesis pass.
     piper_noise_scale: float = 0.7
@@ -437,7 +441,7 @@ def _build(cls: type, data: dict, path: str = "") -> t.Any:
         if f.name not in data:
             continue
         tp = hints[f.name]
-        if is_dataclass(tp):
+        if isinstance(tp, type) and is_dataclass(tp):
             kwargs[f.name] = _build(tp, data[f.name], f"{path}{f.name}.")
         else:
             kwargs[f.name] = _coerce(data[f.name], tp, f"{path}{f.name}")

@@ -109,7 +109,7 @@ def spectral_gate(
         s = i * hop
         out[s : s + frame] += clean[i]
         norm[s : s + frame] += w2
-    out = out / np.maximum(norm, 1e-6)
+    out = (out / np.maximum(norm, 1e-6)).astype(np.float32, copy=False)
     return out[:n]
 
 

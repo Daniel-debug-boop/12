@@ -15,6 +15,12 @@ packs/
 voices/
 *.jsonl
 
+# Test / coverage artifacts
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
 # Session / local tooling
 .freebuff/
 .env

@@ -20,6 +20,7 @@ import threading
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -245,7 +246,7 @@ class KeyListener:
         self.key_name = key.strip().lower()
         self.on_down = on_down
         self.on_up = on_up
-        self._listener = None
+        self._listener: Any = None
 
     def _resolve(self):
         from pynput import keyboard

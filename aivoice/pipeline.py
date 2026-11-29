@@ -24,6 +24,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -88,8 +89,8 @@ class Pipeline:
         self.transcriber = Transcriber(cfg.stt, glossary_prompt=self.glossary.stt_prompt())
         self.rewriter = Rewriter(cfg.llm)
         self.synthesizer = Synthesizer(cfg.tts)
-        self.player = None
-        self.capture = None
+        self.player: Any = None
+        self.capture: Any = None
 
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
@@ -103,7 +104,7 @@ class Pipeline:
         self._t0 = time.perf_counter()
         self._frame_buf = np.zeros(0, dtype=np.float32)
         self._first_audio_at: dict[int, float] = {}
-        self._segmenter = None
+        self._segmenter: Any = None
         self._fatal: str | None = None
         self.cue = Cue(cfg.runtime.status_cue, notify=cfg.runtime.notify)
         self._ptt_socket: PttSocket | None = None

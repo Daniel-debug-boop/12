@@ -269,7 +269,7 @@ Kokoro int8 is RTF ~2.2 on CPUs without VNNI.
 **Fixes:**
 
 * Use the default Piper voice (`tts.backend: piper`). Run `aivoice download` if
-  `models/piper/en_US-lessac-medium.onnx` is missing; the code falls back to
+  `models/piper/en_US-joe-medium.onnx` is missing; the code falls back to
   Kokoro only if Piper is unavailable.
 * If you prefer Kokoro, keep fp32 (`tts.backend: kokoro`, model
   `kokoro-v1.0.onnx`) and pin `tts.n_threads: 1` — int8 is slower on CPUs
@@ -377,7 +377,7 @@ If that doesn't help, check the version:
 
 ```bash
 aivoice --version
-# should say aivoice 1.0.0
+# should say aivoice 1.2.0
 ```
 
 If it says "no such command", the entry point may be mis-configured in

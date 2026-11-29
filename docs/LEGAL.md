@@ -1,0 +1,97 @@
+# Shipping AIVoice commercially
+
+The code is MIT. A *product* built from it is not automatically MIT, because it
+also contains a GPL speech engine, Gemma weights and a voice model. This page is
+the decision record for those three, plus the privacy and consent obligations
+that come with processing other people's voices.
+
+> Not legal advice. This documents engineering facts so counsel can rule on
+> them quickly.
+
+## 1. Choose your GPL position before anything else
+
+| Option | What you do | Consequence |
+|---|---|---|
+| **A. Ship under the GPL** | Distribute with `piper-tts` linked, publish corresponding source | Simplest and fully compliant; you cannot ship a proprietary binary |
+| **B. Isolate the engine** | Run Piper as a separate executable over a process boundary, ship it unmodified, keep your code separate | Boundary is defensible but *unsettled*; get counsel sign-off and document it |
+| **C. Replace the engine** | Use the Apache-2.0 Kokoro backend (`pip install -e '.[kokoro]'`, `--set tts.backend=kokoro`) or a licensed commercial TTS | Fully permissive product; costs latency (~1.0 RTF vs ~0.1) |
+
+Do not ship a closed-source binary that imports `piper` and claim it is MIT.
+That is the single largest legal exposure in the current codebase.
+
+## 2. Gemma 3 obligations (if you ship the LLM)
+
+The bundled Gemma 3 model is **not** Apache-2.0 (Gemma 4 is). Under the Gemma
+Terms of Use, redistribution — and that includes hosting it as a service —
+requires:
+
+1. flowing the §3.2 use restrictions into **your** end-user agreement as an
+   enforceable provision and notifying downstream users;
+2. giving every recipient a copy of the Gemma Terms;
+3. marking modified files (the GGUF quantization is a modified file);
+4. shipping the `NOTICE` file with the exact required sentence.
+
+`NOTICE` already carries the required text. `legal/EULA.md` has the clause that
+flows the Prohibited Use Policy down.
+
+Watch the Prohibited Use Policy itself: it bans automated decisions in domains
+affecting material rights (finance, legal, employment, healthcare, housing,
+insurance, social welfare). Do not market the live-rewrite feature into those
+workflows without reviewing that clause.
+
+If any of this is unattractive, the `fast_call` profile and `passthrough` mode
+run with no Gemma at all — that is a fully permissive configuration apart from
+the TTS engine.
+
+## 3. Voice licensing
+
+The default voice (`en_US-joe-medium`) is CC0 across its whole training chain,
+so it can ship without attribution.
+
+If you add voices, check the **whole chain**, not just the model card's own
+`License:` line. Piper's model cards label only the voice's direct dataset;
+most older English voices are fine-tuned from the Blizzard 2013 Lessac corpus,
+whose terms exclude commercial use. Piper publishes a
+[commercial-use list](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/COMMERCIAL_USE.md);
+anything absent from it needs a lawyer, not a guess.
+
+## 4. Voices, consent and disclosure
+
+The pipeline processes speech, and the optional `command` backend can perform
+speaker-timbre conversion from a reference clip.
+
+* Get explicit, recorded consent from anyone whose voice is used as a reference
+  clip, and keep it on file.
+* Disclose synthetic speech where it could be mistaken for a real person. Under
+  the EU AI Act, synthetic audio is a transparency obligation; several US states
+  have separate voice-likeness statutes.
+* Never ship a preset built from a public figure.
+
+## 5. Privacy
+
+All inference is local; audio never leaves the machine unless a custom
+`tts.command` / `expressive_worker_command` is configured to do so. Design
+facts worth putting in a policy:
+
+* microphone audio is processed in memory and is **not** persisted unless
+  `runtime.save_wav_dir` is set;
+* transcripts are printed to the terminal only, and are not written to disk by
+  default;
+* `logs/metrics.jsonl` stores timings and counters, not speech content;
+* model downloads contact Hugging Face and GitHub on first run — the only
+  outbound network traffic.
+
+`aivoice support` builds a diagnostics bundle for support tickets and
+deliberately excludes audio, transcripts, model weights and credentials.
+
+`legal/PRIVACY.md` is a starting point, not a finished policy.
+
+## 6. Release checklist
+
+- [ ] GPL position chosen (A, B or C) and recorded
+- [ ] `NOTICE` shipped and Gemma terms accepted by the recipient flow
+- [ ] Every bundled voice checked against the commercial-use list
+- [ ] EULA carries the Gemma use restrictions and an AI-disclosure clause
+- [ ] Privacy policy published
+- [ ] `pip-audit` clean; SBOM attached to the release
+- [ ] `aivoice doctor` and `aivoice selftest` pass on the target platform

@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+SCRIPT = REPO / "scripts" / "install.sh"
+
+
+def _run(*args: str, timeout: int = 120) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(SCRIPT), *args],
+        cwd=REPO,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def test_installer_exists_and_is_executable() -> None:
+    assert SCRIPT.is_file()
+    assert SCRIPT.read_text(encoding="utf-8").startswith("#!/usr/bin/env bash")
+
+
+def test_help_documents_the_supported_path() -> None:
+    result = _run("--help")
+    assert result.returncode == 0
+    assert "install.sh" in result.stdout
+    assert "--check" in result.stdout
+
+
+def test_check_mode_passes_when_simulated() -> None:
+    result = _run("--check", "--simulate")
+    assert result.returncode == 0, result.stderr
+    assert "prerequisites satisfied" in result.stdout
+
+
+def test_dry_run_creates_nothing(tmp_path: Path) -> None:
+    prefix = tmp_path / "prefix"
+    result = _run("--dry-run", "--simulate", "--prefix", str(prefix))
+    assert result.returncode == 0, result.stderr
+    assert "would create a virtualenv" in result.stdout
+    # The dry run must not advertise an install the real path does not do.
+    assert "requirements-piper.txt" not in result.stdout
+    assert not prefix.exists()
+
+
+def test_prefix_flag_controls_the_venv_path(tmp_path: Path) -> None:
+    """Regression: --prefix used to be parsed after the venv path was fixed."""
+    prefix = tmp_path / "custom"
+    result = _run("--dry-run", "--simulate", "--prefix", str(prefix))
+    assert f"{prefix}/lib/aivoice/venv" in result.stdout
+    assert str(Path.home() / ".local" / "lib" / "aivoice") not in result.stdout
+
+
+def test_explicit_venv_still_wins(tmp_path: Path) -> None:
+    venv = tmp_path / "venv"
+    result = _run(
+        "--dry-run", "--simulate", "--prefix", str(tmp_path / "p"), "--venv", str(venv)
+    )
+    assert result.returncode == 0, result.stderr
+    assert str(venv) in result.stdout
+
+
+def test_missing_prerequisites_print_exact_remediation() -> None:
+    result = _run("--check")
+    output = result.stdout + result.stderr
+    if result.returncode == 0:
+        # A full desktop install: nothing to remediate.
+        assert "prerequisites satisfied" in result.stdout
+        return
+    assert result.returncode == 2
+    assert "install them first" in output
+    assert ("apt" in output) or ("dnf" in output) or ("pacman" in output)
+
+
+def test_plain_run_with_missing_prereqs_exits_2(tmp_path: Path) -> None:
+    """Docs promise exit 2 (not 1) when prerequisites are missing."""
+    if _run("--check").returncode == 0:
+        return  # a full desktop install: nothing to remediate
+    prefix = tmp_path / "never-created"
+    result = _run("--prefix", str(prefix))
+    assert result.returncode == 2, result.stderr
+    assert "install them first" in (result.stdout + result.stderr)
+    assert not prefix.exists()
+
+
+def test_unknown_option_is_rejected() -> None:
+    result = _run("--definitely-not-an-option")
+    assert result.returncode == 2
+    assert "unknown option" in result.stderr

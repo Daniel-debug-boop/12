@@ -8,6 +8,7 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -48,7 +49,7 @@ class Transcriber:
     def __init__(self, cfg: SttConfig, *, glossary_prompt: str | None = None) -> None:
         self.cfg = cfg
         self.glossary_prompt = glossary_prompt
-        self._model = None
+        self._model: Any = None
 
     # ------------------------------------------------------------------ #
     def _resolve_model(self) -> str:

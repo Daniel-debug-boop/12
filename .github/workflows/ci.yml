@@ -8,7 +8,39 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install -U pip ruff
+      - run: ruff check .
+
+  typecheck:
+    name: Type check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install -U pip mypy
+      - run: mypy
+
   test:
     name: Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
@@ -17,7 +49,6 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.10", "3.11", "3.12", "3.13"]
-
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,8 +61,133 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libportaudio2 libsndfile1
       - name: Install package and development tools
-        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
-      - name: Lint
-        run: ruff check .
-      - name: Test
-        run: python -m pytest
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,piper]"
+      - name: Test with coverage
+        run: python -m pytest --cov=aivoice --cov-report=term-missing
+
+  security:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -U pip pip-audit
+      - name: Audit the pinned runtime closure
+        run: pip-audit -r requirements.lock --desc
+
+  package:
+    name: Build and smoke-test artifacts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -U pip build
+      - run: python -m build --sdist --wheel
+      - name: Verify the license files ship in the artifacts
+        run: |
+          set -eu
+          unzip -l dist/*.whl | grep -E "LICENSE|NOTICE"
+          tar tzf dist/*.tar.gz | grep -E "/LICENSE|/NOTICE"
+      - name: Install the wheel in a clean venv and run it
+        run: |
+          set -eu
+          python -m venv /tmp/smoke
+          /tmp/smoke/bin/pip install --quiet dist/*.whl
+          /tmp/smoke/bin/aivoice --version
+          /tmp/smoke/bin/aivoice config > /dev/null
+          /tmp/smoke/bin/python -c "import aivoice, aivoice.support; print(aivoice.__version__)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/*
+
+  installer:
+    name: Installer + first-run wizard
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prerequisite detection (headless)
+        run: bash scripts/install.sh --check --simulate
+      - name: Real install into a temporary prefix
+        run: |
+          set -eu
+          bash scripts/install.sh \
+            --prefix "$RUNNER_TEMP/aivoice" --simulate
+          "$RUNNER_TEMP/aivoice/bin/aivoice" --version
+      - name: First-run wizard end to end (twice, for idempotency)
+        run: |
+          set -eu
+          export AIVOICE_ROOT="$RUNNER_TEMP/data"
+          "$RUNNER_TEMP/aivoice/bin/aivoice" setup --simulate --non-interactive
+          "$RUNNER_TEMP/aivoice/bin/aivoice" setup --simulate --non-interactive
+          "$RUNNER_TEMP/aivoice/bin/aivoice" config | head -5
+          test -s "$AIVOICE_ROOT/config/default.yaml"
+
+  consent:
+    name: Consent gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          sudo apt-get update && sudo apt-get install -y libportaudio2 libsndfile1
+          python -m pip install -U pip
+          python -m pip install -e ".[dev,piper]"
+      - name: Show the collected tests in this selection
+        run: |
+          set -eu
+          python -m pytest --collect-only \
+            tests/test_installer.py tests/test_setup_wizard.py \
+            tests/test_consent.py tests/test_interactive.py \
+            | grep -E "tests? collected"
+          count=$(python -m pytest --collect-only \
+            tests/test_installer.py tests/test_setup_wizard.py \
+            tests/test_consent.py tests/test_interactive.py \
+            | grep -c '::')
+          echo "collected test IDs: $count"
+          test "$count" -gt 0   # a selection matching nothing fails the job
+      - name: Installer, wizard, consent and interactive (pty) tests
+        run: >
+          python -m pytest -q
+          tests/test_installer.py
+          tests/test_setup_wizard.py
+          tests/test_consent.py
+          tests/test_interactive.py
+
+  docker:
+    name: Container build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build slim image
+        run: docker build --build-arg WITH_MODELS=0 -t aivoice:ci .
+      - name: Image runs as non-root and answers
+        # The image ENTRYPOINT is docker-entrypoint.sh, which already execs
+        # `aivoice "$@"`: pass subcommands/flags, never the word `aivoice`, and
+        # override --entrypoint for plain binaries.
+        run: |
+          set -eu
+          test "$(docker run --rm --entrypoint id aivoice:ci -u)" = "10001"
+          docker run --rm aivoice:ci --version
+          docker run --rm -e PREFLIGHT=0 aivoice:ci config > /dev/null
+      - name: Licenses ship inside the image
+        run: >
+          docker run --rm --entrypoint sh aivoice:ci
+          -c "test -f /app/LICENSE && test -f /app/NOTICE"

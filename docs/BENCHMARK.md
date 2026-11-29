@@ -1,5 +1,10 @@
 # Latency benchmark (2 vCPU)
 
+> The TTS rows below were measured with the previous default voice
+> (`en_US-lessac-medium`). The shipped default is now `en_US-joe-medium`, which
+> has the same architecture and quality tier, so the TTS figures remain
+> representative; re-run `aivoice bench` on your own machine for exact numbers.
+
 Measured on the target profile: **2 vCPU AMD EPYC 7763, no GPU**, Python 3.12.
 Run it yourself with:
 

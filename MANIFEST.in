@@ -1,14 +1,23 @@
 # Make the sdist a faithful, installable source release (README's
 # "source tarball" recipe relies on scripts/ and config/ being present).
 include README.md
+include LICENSE
+include NOTICE
+include CHANGELOG.md
+include SECURITY.md
+include CONTRIBUTING.md
+include THIRD_PARTY_LICENSES.md
 include pyproject.toml
 include requirements.txt
 include requirements-dev.txt
 include requirements-optional.txt
+include requirements-piper.txt
+include requirements.lock
 include Dockerfile
 include docker-entrypoint.sh
 include .gitignore
 recursive-include config *.yaml *.json
+recursive-include legal *.md
 recursive-include scripts *.sh
 recursive-include tests *.py
 recursive-include examples *.py

@@ -1,0 +1,58 @@
+AIVoice / KlangPipe - NOTICE
+
+This product includes third-party software and model weights. The notices
+below are required when redistributing binaries, containers or model files.
+
+--------------------------------------------------------------------------------
+1. Gemma 3 (required notice for redistribution)
+--------------------------------------------------------------------------------
+
+Gemma is provided under and subject to the Gemma Terms of Use found at
+https://ai.google.dev/gemma/terms
+
+The default model file `google_gemma-3-1b-it-Q4_K_M.gguf` is a quantized
+conversion of Google's Gemma 3 1B Instruct model, distributed by bartowski on
+Hugging Face. Redistribution requires, per section 3.1 of the Gemma Terms:
+
+  * including the section 3.2 use restrictions as an enforceable provision in
+    any agreement governing use or distribution of the model, and notifying
+    downstream users of them;
+  * providing every recipient a copy of the Gemma Terms of Use;
+  * marking modified files (a GGUF quantization is a modified file);
+  * shipping this NOTICE file with any non-hosted distribution.
+
+The Gemma Prohibited Use Policy is part of those restrictions. Product terms
+must carry it forward. See docs/LEGAL.md.
+
+--------------------------------------------------------------------------------
+2. Piper TTS (GPL-3.0-or-later)
+--------------------------------------------------------------------------------
+
+The optional `piper` extra installs piper-tts, licensed GPL-3.0-or-later, and
+uses the espeak-ng phonemizer (also GPL-3.0-or-later). A build that bundles
+them is distributed under the GPL; the corresponding source is available at
+https://github.com/OHF-Voice/piper1-gpl and https://github.com/espeak-ng/espeak-ng
+
+--------------------------------------------------------------------------------
+3. Voice models
+--------------------------------------------------------------------------------
+
+Default voice: en_US-joe-medium, licensed CC0 (its full training chain is
+CC0). No attribution is required; it is included here for provenance.
+
+Other Piper voices carry their own dataset licenses. Several popular voices
+(en_US-lessac-*, and models fine-tuned from them) derive from the Blizzard 2013
+Lessac corpus, which restricts use to research and excludes commercial use of
+the resulting synthesis. Do not switch the shipped default to one of those
+without a license review. See docs/LEGAL.md.
+
+--------------------------------------------------------------------------------
+4. Other components
+--------------------------------------------------------------------------------
+
+faster-whisper (MIT), OpenAI Whisper tiny weights (MIT), Silero VAD (MIT),
+onnxruntime (MIT), Kokoro-82M ONNX (Apache-2.0), numpy (BSD-3-Clause),
+sounddevice (MIT), soundfile (BSD-3-Clause), soxr (LGPL-2.1-or-later),
+PyYAML (MIT), tqdm (MPL-2.0 AND MIT).
+
+Full texts and per-version notes: THIRD_PARTY_LICENSES.md

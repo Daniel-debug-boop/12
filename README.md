@@ -34,31 +34,61 @@ a reachable host PulseAudio/PipeWire server. A GPU is not required.
 
 ## Quick Start (Linux)
 
+One install command and a first-run wizard, no root and no hand-built
+virtualenv:
+
 ```bash
-# 1. System deps (Ubuntu/Debian)
+bash scripts/install.sh     # detects prerequisites, installs into ~/.local
+aivoice setup               # picks devices, tests TTS + LLM, writes the config
+aivoice run --profile fast_call
+```
+
+`install.sh` checks `pactl`, a running PipeWire/PulseAudio server, `ffmpeg`,
+PortAudio and Python 3.10-3.13. If something is missing it prints the exact
+package-manager command for your distribution and stops before changing
+anything, rather than failing inside a traceback later. It then installs the
+pinned runtime plus the TTS engine into a private venv and writes the `aivoice`
+launcher.
+
+`aivoice setup` is a real wizard: it enumerates capture/playback devices,
+prefers `AI_Virtual_Mic` as the output target, synthesizes a test phrase and
+rejects silence, makes one real LLM call, then validates and atomically writes
+the config. Re-running it is safe and keeps your choices. Full details:
+[`docs/SETUP.md`](docs/SETUP.md).
+
+On a machine with no microphone or audio server (CI, containers), run the whole
+flow against deterministic fakes:
+
+```bash
+aivoice setup --simulate --non-interactive
+```
+
+There is no distro package, AppImage or Flatpak yet; `scripts/install.sh` is the
+supported install path.
+
+### Manual install (developers)
+
+```bash
+# system deps (Ubuntu/Debian)
 sudo apt update && sudo apt install -y \
   python3.12 python3.12-venv portaudio19-dev ffmpeg \
   pulseaudio pulseaudio-utils alsa-utils libsndfile1 \
   espeak-ng sox build-essential cmake
 
-# 2. Python venv + deps
+# python env
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+pip install -r requirements-piper.txt   # default TTS engine (GPL-3.0; see docs/LEGAL.md)
 pip install -e .
 
-# 3. Optional: build llama-cpp-python for accurate-rewrite mode (5–20 min on CPU)
+# optional: accurate-rewrite mode (5-20 min CPU build)
 CMAKE_ARGS="-DGGML_NATIVE=ON" MAKEFLAGS="-j$(nproc)" \
   pip install --no-cache-dir llama-cpp-python==0.3.38
 
-# 4. Download default models (~0.95 GB; Kokoro is optional)
+# models (~0.95 GB; Kokoro is opt-in) and the virtual mic
 python -m aivoice download
-
-# 5. Create virtual mic (PulseAudio/PipeWire)
 bash scripts/virtual_mic.sh on
-# → Select "AI_Clean_Microphone" in Zoom/Discord/Meet/Waydroid
-
-# 6. Run the fast path (no LLM build required)
 aivoice run --profile fast_call
 ```
 
@@ -85,7 +115,7 @@ To install with the optional LLM compiler step, use `./scripts/install_system.sh
 | **Barge-in** | Generation counter flushes playback + drops stale LLM tokens in <1 token. |
 | **Push-to-talk** | Socket / stdin / global key — exact boundaries, no silence guessing. |
 | **Inbound** | Monitor sink → translate foreign speakers into your headphones. |
-| **Packs** | Language/accent bundles (Urdu→English, etc.) as signed zip files. |
+| **Packs** | Language/accent bundles (Urdu→English, etc.) as checksum-pinned zips (HTTPS-only, `--sha256`). |
 | **Auto-profile** | Detects Discord/Zoom/Game and auto-tunes latency vs correctness. |
 | **Metrics** | Per-stage p50/p95 + JSONL sink for Grafana/Loki. |
 
@@ -130,7 +160,11 @@ aivoice packs install pack.zip
 aivoice packs use ur-en     # activate a language pack
 aivoice download            # fetch models
 aivoice config              # print effective config
+aivoice setup              # first-run wizard (devices, TTS/LLM checks, config)
+aivoice consent grant --reference ref.wav --backend expressive-worker:openvoice-runner --yes
+aivoice consent list       # cloning consent ledger (see docs/SETUP.md)
 aivoice glossary --text "i has went to kubernetes"
+aivoice support            # redacted diagnostics bundle for a support ticket
 ```
 
 For a reproducible Discord/live-voice test and acceptance checklist, see
@@ -396,7 +430,7 @@ the data root on first run.
 ```bash
 # 1) Wheel / sdist
 ./scripts/release.sh                 # -> dist/aivoice-<ver>.{whl,tar.gz} + SHA256SUMS
-pip install dist/aivoice-*.whl
+pip install "dist/aivoice-*.whl[piper]"   # or install -r requirements-piper.txt afterwards
 AIVOICE_ROOT=/home/me/voice aivoice download
 aivoice run --profile fast_call
 
@@ -454,4 +488,10 @@ its model files with `aivoice download --only kokoro`, then select it with
 
 ## License
 
-MIT (spdx: `MIT`, declared in `pyproject.toml`).
+The source in this repository is MIT: see [`LICENSE`](LICENSE).
+
+A *build* is more than the source. If you ship `piper-tts` (GPL-3.0-or-later)
+and the Gemma 3 weights (Gemma Terms of Use), those carry their own
+obligations: read [`NOTICE`](NOTICE), [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)
+and [`docs/LEGAL.md`](docs/LEGAL.md) before distributing a product.
+`pip install aivoice` alone installs only permissively licensed dependencies.

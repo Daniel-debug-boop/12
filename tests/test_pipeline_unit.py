@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+
+from aivoice.audio.io import write_wav
+from aivoice.config import Config
+from aivoice.pipeline import Pipeline
+from aivoice.stages.stt import Transcript
+
+
+def _pipeline(**overrides) -> Pipeline:
+    cfg = Config()
+    cfg.llm.enabled = False
+    for key, value in overrides.items():
+        section, _, name = key.partition(".")
+        setattr(getattr(cfg, section), name, value)
+    pipe = Pipeline(cfg)
+    pipe.prepare = lambda *a, **k: pipe  # type: ignore[method-assign]
+    return pipe
+
+
+def _speech_wav(path: Path, seconds: float = 1.0) -> Path:
+    samples = (np.sin(np.arange(int(16000 * seconds)) * 0.05) * 0.1).astype(np.float32)
+    write_wav(path, samples, 16000)
+    return path
+
+
+def test_process_file_stubs_speech_and_writes_output(tmp_path: Path) -> None:
+    pipe = _pipeline()
+    pipe.transcriber.transcribe = lambda *a, **k: Transcript("hello there friend")  # type: ignore[method-assign]
+    pipe.synthesizer.synthesize = lambda *a, **k: (  # type: ignore[method-assign]
+        np.zeros(1600, dtype=np.float32),
+        22050,
+    )
+    out = tmp_path / "out.wav"
+
+    result = pipe.process_file(_speech_wav(tmp_path / "in.wav"), out, use_vad=False)
+
+    assert result.transcript == "hello there friend"
+    assert result.output_text
+    assert result.segments == 1
+    assert Path(result.output_wav) == out
+    assert out.exists() and out.stat().st_size > 0
+
+
+def test_process_file_drops_filler_only_audio(tmp_path: Path) -> None:
+    pipe = _pipeline()
+    pipe.transcriber.transcribe = lambda *a, **k: Transcript("um")  # type: ignore[method-assign]
+    pipe.synthesizer.synthesize = lambda *a, **k: (np.zeros(0, dtype=np.float32), 22050)  # type: ignore[method-assign]
+
+    result = pipe.process_file(_speech_wav(tmp_path / "in.wav"), tmp_path / "o.wav", use_vad=False)
+
+    assert result.action == "drop"
+    assert result.output_text == ""
+
+
+def test_process_file_rewrites_when_llm_is_enabled(tmp_path: Path) -> None:
+    pipe = _pipeline()
+    pipe.cfg.llm.enabled = True
+    pipe.transcriber.transcribe = lambda *a, **k: Transcript(  # type: ignore[method-assign]
+        "i has went to the market"
+    )
+    pipe.rewriter.rewrite = lambda text, mode="rewrite": (  # type: ignore[method-assign]
+        "I have gone to the market."
+    )
+    pipe.synthesizer.synthesize = lambda *a, **k: (  # type: ignore[method-assign]
+        np.zeros(1600, dtype=np.float32),
+        22050,
+    )
+
+    result = pipe.process_file(_speech_wav(tmp_path / "in.wav"), tmp_path / "o.wav", use_vad=False)
+
+    assert result.action == "rewrite"
+    assert result.output_text.startswith("I have gone")
+
+
+def test_generation_counter_invalidates_stale_work() -> None:
+    pipe = _pipeline()
+    assert pipe._is_stale(0) is False
+    with pipe._gen_lock:
+        pipe._gen += 1
+    assert pipe._is_stale(0) is True
+    assert pipe._is_stale(1) is False
+
+
+def test_passthrough_and_translate_modes_are_config_driven() -> None:
+    cfg = Config()
+    cfg.runtime.mode = "translate"
+    cfg.llm.target_language = "Urdu"
+    pipe = Pipeline(cfg)
+    assert pipe.cfg.runtime.mode == "translate"
+    assert pipe.cfg.llm.target_language == "Urdu"

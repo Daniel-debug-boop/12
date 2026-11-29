@@ -93,9 +93,12 @@ class Cue:
             state, "AIVoice"
         )
         body = detail or state
+        notify_bin = self._notify_bin
+        if not notify_bin:
+            return
         try:
             subprocess.Popen(
-                [self._notify_bin, "-a", "AIVoice", "-t", "1500", title, body],
+                [notify_bin, "-a", "AIVoice", "-t", "1500", title, body],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )

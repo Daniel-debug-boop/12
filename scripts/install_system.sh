@@ -12,13 +12,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-SKIP_APT=0; SKIP_MODELS=0; WITH_LLM=0; CUDA=0; PYTHON_BIN=""
+SKIP_APT=0; SKIP_MODELS=0; WITH_LLM=0; CUDA=0; PYTHON_BIN=""; SKIP_PIPER=0
 VENV="$ROOT/.venv"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-apt|--skip-apt) SKIP_APT=1 ;;
     --skip-models)       SKIP_MODELS=1 ;;
+    --no-piper)          SKIP_PIPER=1 ;;
     --with-llm)          WITH_LLM=1 ;;
     --cuda)              CUDA=1 ;;
     --python)            PYTHON_BIN="$2"; shift ;;
@@ -84,6 +85,13 @@ fi
 # ---------------------------------------------------------------- python deps
 info "installing Python dependencies (this pulls ~300 MB)"
 "$VENV/bin/pip" install -q -r "$ROOT/requirements.txt"
+# The default TTS engine is an optional extra (GPL-3.0-or-later); the default
+# profile needs it, so install it unless the caller opted out.
+if [[ $SKIP_PIPER -eq 0 ]]; then
+  "$VENV/bin/pip" install -q -r "$ROOT/requirements-piper.txt"
+else
+  info "skipping the Piper TTS engine (--no-piper); select tts.backend=kokoro or espeak"
+fi
 "$VENV/bin/pip" install -q -e "$ROOT"
 
 # llama-cpp-python has no recent Gemma-compatible PyPI wheel and can take

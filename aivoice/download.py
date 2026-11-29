@@ -73,12 +73,16 @@ ARTIFACTS: tuple[Artifact, ...] = (
              "voices-v1.0.bin", 28214398,
              "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"),
     # ---- TTS: Piper medium voice (default; RTF ~0.1 on CPU) ----
-    Artifact("tts", "piper voice", f"{_HF}/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
-             "piper/en_US-lessac-medium.onnx", 63201294,
-             "5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f"),
-    Artifact("tts", "piper config", f"{_HF}/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json",
-             "piper/en_US-lessac-medium.onnx.json", 4885,
-             "efe19c417bed055f2d69908248c6ba650fa135bc868b0e6abb3da181dab690a0"),
+    # en_US-joe-medium is CC0 across its whole training chain (its base is the
+    # CC0 nl_BE rdh voice), so it is cleared for commercial use without
+    # attribution. Voices derived from the Blizzard 2013 Lessac corpus (which
+    # is research-only) must not be used as the shipping default.
+    Artifact("tts", "piper voice", f"{_HF}/rhasspy/piper-voices/resolve/main/en/en_US/joe/medium/en_US-joe-medium.onnx",
+             "piper/en_US-joe-medium.onnx", 63221984,
+             "abf4b998e34045cbd00eaf050de2de620f81ded6eb8b85a24b022a1c2b3f08d2"),
+    Artifact("tts", "piper config", f"{_HF}/rhasspy/piper-voices/resolve/main/en/en_US/joe/medium/en_US-joe-medium.onnx.json",
+             "piper/en_US-joe-medium.onnx.json", 6284,
+             "9b91a652090ffa8a49e36569afa9acc8ead2b3a22a950e8e6ca11914f3e85d56"),
 )
 
 

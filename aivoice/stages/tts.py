@@ -28,6 +28,7 @@ import threading
 import time
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -57,9 +58,9 @@ def available_cpu_count() -> int:
         counts.append(os.cpu_count() or 1)
 
     try:
-        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()[:2]
-        if quota != "max":
-            counts.append(max(1, math.floor(int(quota) / int(period))))
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text().split()
+        if len(raw) >= 2 and raw[0] != "max":
+            counts.append(max(1, math.floor(int(raw[0]) / int(raw[1]))))
     except (OSError, ValueError, ZeroDivisionError):
         try:
             quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text())
@@ -92,11 +93,11 @@ class Synthesizer:
         self.cfg = cfg
         self.backend = cfg.backend
         self._kokoro = None
-        self._piper = None
+        self._piper: Any = None
         self._piper_sr = cfg.sample_rate
         self._lock = threading.Lock()
         self._worker_lock = threading.Lock()
-        self._expressive_worker = None
+        self._expressive_worker: Any = None
         self._sr = cfg.sample_rate
 
     # ------------------------------------------------------------------ #
@@ -120,6 +121,12 @@ class Synthesizer:
         return self._path(self.cfg.model_path).exists() and self._path(self.cfg.voices_path).exists()
 
     def load(self) -> None:
+        # Consent is enforced in code, before any backend loads: a cloning
+        # backend cannot be switched on by a config edit alone.
+        from ..consent import emit_disclosure, require_consent
+
+        if require_consent(self.cfg):
+            emit_disclosure()
         if self.backend in ("none", "espeak", "command"):
             return
         if self.backend == "piper":
@@ -152,7 +159,13 @@ class Synthesizer:
         try:
             from piper import PiperVoice
         except ImportError as exc:  # pragma: no cover
-            raise StageError("piper-tts is not installed", hint="pip install piper-tts") from exc
+            raise StageError(
+                "piper-tts is not installed",
+                hint=(
+                    "install the TTS extra: pip install 'aivoice[piper]' "
+                    "(or pip install -r requirements-piper.txt)"
+                ),
+            ) from exc
         t0 = time.perf_counter()
         self._piper = PiperVoice.load(str(model), config_path=str(conf), use_cuda=False)
         log.info("TTS loaded: %s (piper) in %.0f ms", model.name, (time.perf_counter() - t0) * 1000)
@@ -177,7 +190,7 @@ class Synthesizer:
             str(model), sess_options=opts, providers=resolve_providers()
         )
         # kokoro-onnx reads this attribute when rebuilding from a session.
-        session._model_path = str(model)  # type: ignore[attr-defined]
+        session._model_path = str(model)
         self._kokoro = Kokoro.from_session(session, str(voices))
         log.info(
             "TTS loaded: %s (kokoro, %d thread(s)) in %.0f ms",

@@ -21,6 +21,7 @@ allow-listed config keys and add a glossary file.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -113,14 +114,37 @@ def _write_glossary(dest: Path, meta: dict) -> None:
     )
 
 
-def install(source: str | Path, root: str | Path, *, force: bool = False) -> Pack:
-    """Install a pack from a local .zip or an http(s) URL."""
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def install(
+    source: str | Path,
+    root: str | Path,
+    *,
+    force: bool = False,
+    sha256: str | None = None,
+) -> Pack:
+    """Install a pack from a local .zip or an https:// URL.
+
+    Remote packs must use HTTPS. Pass ``sha256`` to pin the archive digest; a
+    mismatch aborts before anything is extracted.
+    """
     base = _root(root)
     base.mkdir(parents=True, exist_ok=True)
     source_s = str(source)
     tmp_zip: Path | None = None
     try:
-        if source_s.startswith(("http://", "https://")):
+        if source_s.startswith("http://"):
+            raise ConfigError(
+                "refusing to install a pack over plain HTTP",
+                hint="use an https:// URL or a local .zip file",
+            )
+        if source_s.startswith("https://"):
             fd, name = tempfile.mkstemp(suffix=".zip", dir=base)
             os.close(fd)
             tmp_zip = Path(name)
@@ -132,6 +156,14 @@ def install(source: str | Path, root: str | Path, *, force: bool = False) -> Pac
             zip_path = Path(source_s).expanduser()
             if not zip_path.exists():
                 raise ConfigError(f"pack not found: {zip_path}")
+        if sha256 is not None:
+            expected = sha256.strip().lower()
+            got = _sha256_file(zip_path)
+            if got != expected:
+                raise ConfigError(
+                    f"pack checksum mismatch: expected {expected[:16]}..., got {got[:16]}...",
+                    hint="re-download the pack or update the --sha256 you were given",
+                )
         with zipfile.ZipFile(zip_path) as zf:
             meta = _read_meta(zf)
             pid = str(meta["id"])

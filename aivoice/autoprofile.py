@@ -122,7 +122,7 @@ def detect_active_window() -> ActiveWindow | None:
                 return ActiveWindow(cls, title)
     # Windows
     try:  # pragma: no cover - platform specific
-        import win32gui  # type: ignore
+        import win32gui
 
         hwnd = win32gui.GetForegroundWindow()
         title = win32gui.GetWindowText(hwnd)
@@ -132,7 +132,7 @@ def detect_active_window() -> ActiveWindow | None:
     except Exception as exc:  # noqa: BLE001
         log.debug("win32 window probe failed: %s", exc)
     try:  # pragma: no cover - platform specific
-        import pygetwindow as gw  # type: ignore
+        import pygetwindow as gw
 
         win = gw.getActiveWindow()
         if win is not None:

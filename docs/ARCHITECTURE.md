@@ -148,7 +148,7 @@ the binary. `pyrnnoise` is also supported and works with numpy 2.x.
 **Piper medium is the default backend.** Measured on a 2-vCPU container, a
 4.1 s sentence synthesizes in ~0.4 s (RTF ~0.1), roughly 10× faster than Kokoro,
 so synthesis stops being the turn's bottleneck. The default downloader fetches
-the 63 MB voice (`models/piper/en_US-lessac-medium.onnx`). If that voice or the
+the 63 MB voice (`models/piper/en_US-joe-medium.onnx`). If that voice or the
 `piper-tts` package is missing, startup reports the missing Piper dependency;
 it never silently switches to the slower Kokoro backend.
 

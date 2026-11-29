@@ -23,6 +23,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -206,7 +207,7 @@ class AudioCapture:
         self.on_frame = on_frame
         self.target_rate = rate or cfg.capture_rate
         self.device = device
-        self.stream = None
+        self.stream: Any = None
         self.device_rate = self.target_rate
         self._resampler: StreamResampler | None = None
         self._overflows = 0
@@ -301,7 +302,7 @@ class AudioPlayer:
     def __init__(self, cfg: AudioConfig, *, device: int | None = None) -> None:
         self.cfg = cfg
         self.device = device
-        self.stream = None
+        self.stream: Any = None
         self._buf = np.zeros(0, dtype=np.float32)
         self._pos = 0
         self._lock = threading.Lock()

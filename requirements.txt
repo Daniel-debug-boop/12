@@ -1,13 +1,20 @@
 # ---- Core runtime (CPU-first, Python 3.10-3.13) -----------------------------
-# The default denoiser is the built-in spectral gate. DeepFilterNet is optional
-# because it pins numpy<2 and pulls in ~1 GB of torch.
+# Deliberately permissive: every package below is MIT, BSD or Apache-2.0.
+# The default TTS engine (piper-tts, GPL-3.0-or-later) is NOT listed here so
+# that the core library stays redistributable under MIT. Install it explicitly:
+#
+#   pip install -r requirements-piper.txt      # or: pip install -e '.[piper]'
+#
+# See THIRD_PARTY_LICENSES.md and docs/LEGAL.md before shipping a product.
+#
+# Versions are pinned in requirements.lock for reproducible installs; this file
+# expresses the supported ranges.
 numpy>=2.0,<3
 sounddevice>=0.5.1
 soundfile>=0.12.1
 soxr>=0.5.0
 onnxruntime>=1.20,<2
 faster-whisper>=1.1,<2
-piper-tts>=1.2,<2      # default fast TTS on CPU (RTF ~0.1)
 huggingface-hub>=0.27
 PyYAML>=6.0
 tqdm>=4.66

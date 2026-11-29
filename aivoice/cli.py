@@ -123,6 +123,12 @@ def build_parser() -> argparse.ArgumentParser:
     pk.add_argument("action", choices=["list", "install", "use", "remove", "show", "off"])
     pk.add_argument("value", nargs="?", default=None, help="pack id, or zip/URL for install")
     pk.add_argument("--force", action="store_true")
+    pk.add_argument(
+        "--sha256",
+        default=None,
+        metavar="HEX",
+        help="expected SHA-256 of the pack archive (recommended for remote packs)",
+    )
 
     dl = sub.add_parser("download", parents=[common], help="download the models")
     dl.add_argument("--only", choices=["stt", "vad", "llm", "tts", "kokoro"], default=None)
@@ -132,6 +138,41 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("config", parents=[common], help="print the effective configuration")
     g = sub.add_parser("glossary", parents=[common], help="inspect the glossary")
     g.add_argument("--text", default=None, help="test transcript repair on this text")
+
+    sp = sub.add_parser(
+        "support", parents=[common], help="write a redacted diagnostics bundle for support"
+    )
+    sp.add_argument("-o", "--output", default=None, help="output .zip path")
+
+    su = sub.add_parser("setup", parents=[common], help="first-run setup wizard")
+    su.add_argument(
+        "--simulate",
+        action="store_true",
+        help="headless mode: simulated devices and synthesis (CI / no microphone)",
+    )
+    su.add_argument(
+        "--non-interactive",
+        action="store_true",
+        help="accept the detected defaults without prompting",
+    )
+    su.add_argument("--input-device", default=None, help="microphone to capture from")
+    su.add_argument("--output-device", default=None, help="virtual mic / output target")
+    su.add_argument("--skip-tts", action="store_true", help="skip the synthesis check")
+    su.add_argument("--skip-llm", action="store_true", help="skip the LLM check")
+    su.add_argument("--root", default=None, help="data root to write the config into")
+    su.add_argument("--json", action="store_true", help="machine-readable summary")
+
+    cn = sub.add_parser(
+        "consent", parents=[common], help="reference-clip consent ledger (voice cloning)"
+    )
+    cn.add_argument("action", choices=["list", "show", "grant", "revoke"])
+    cn.add_argument("value", nargs="?", default=None, help="record id/digest for revoke")
+    cn.add_argument("--reference", default=None, help="reference WAV the consent covers")
+    cn.add_argument("--backend", default=None, help="cloning backend label")
+    cn.add_argument("--note", default="", help="free-form note kept with the record")
+    cn.add_argument("--ack-text-version", default=None, help="acknowledgment text version")
+    cn.add_argument("--yes", action="store_true", help="record consent non-interactively")
+    cn.add_argument("--root", default=None, help="data root holding the consent ledger")
     return p
 
 
@@ -325,7 +366,7 @@ def cmd_packs(args) -> int:
         if not args.value:
             print("error: packs install needs a .zip path or URL", file=sys.stderr)
             return 2
-        p = install(args.value, root, force=args.force)
+        p = install(args.value, root, force=args.force, sha256=args.sha256)
         print(f"installed {p.id} ({p.name}) -> {p.root}")
         print(f"activate it: aivoice packs use {p.id}")
         return 0
@@ -382,6 +423,10 @@ def cmd_devices(args) -> int:
         print(list_devices())
     except AIVoiceError as exc:
         print(exc, file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001 - PortAudio raises its own error types
+        # No sound server / no PortAudio build is a normal laptop state; report
+        # it instead of crashing with a traceback.
+        print(f"error: cannot query audio devices: {exc}", file=sys.stderr)
     sinks, sources = pactl_sinks(), pactl_sources()
     if sinks or sources:
         print("\npulse sinks:   " + (", ".join(sinks) or "-"))
@@ -411,6 +456,125 @@ def cmd_download(args) -> int:
 def cmd_config(args) -> int:
     cfg = _cfg(args)
     print(dump_config(cfg), end="")
+    return 0
+
+
+def cmd_setup(args) -> int:
+    cfg = _cfg(args)
+    from .setup_wizard import run_setup
+
+    interactive = not args.non_interactive and sys.stdin.isatty()
+    result = run_setup(
+        cfg,
+        simulate=args.simulate,
+        non_interactive=not interactive,
+        input_device=args.input_device,
+        output_device=args.output_device,
+        skip_tts=args.skip_tts,
+        skip_llm=args.skip_llm,
+        root=args.root,
+    )
+    if args.json:
+        print(json.dumps(result.to_dict(), indent=2))
+    else:
+        for step in result.steps:
+            mark = "[ ok ]" if step.ok else ("[skip]" if step.skipped else "[FAIL]")
+            print(f"{mark} {step.name:<22}  {step.detail}")
+            if step.remedy and not step.acceptable:
+                print(f"       next: {step.remedy}")
+        if result.written:
+            print(f"\nwrote {result.config_path}")
+            print(f"state  {result.state_path}")
+            print("next: `aivoice doctor`, then `aivoice run --profile fast_call`")
+        else:
+            print("\nsetup incomplete; the configuration was not written")
+    return 0 if (result.ok and result.written) else 1
+
+
+def cmd_consent(args) -> int:
+    from . import consent
+
+    root = args.root
+    action = args.action
+    try:
+        if action == "list":
+            records = consent.load_records(root)
+            if not records:
+                print("no consent records")
+                return 0
+            for rec in records:
+                print(f"{rec.id:<16} {rec.backend:<28} {rec.acknowledged_at}  {rec.reference}")
+            return 0
+        if action == "show":
+            print(
+                json.dumps(
+                    {
+                        "ack_text_version": consent.ACK_TEXT_VERSION,
+                        "ack_text": consent.ACK_TEXT,
+                        "disclosure": consent.DISCLOSURE,
+                        "records": [r.to_dict() for r in consent.load_records(root)],
+                    },
+                    indent=2,
+                )
+            )
+            return 0
+        if action == "grant":
+            if not args.reference:
+                print("error: consent grant needs --reference FILE", file=sys.stderr)
+                return 2
+            backend = args.backend or consent.cloning_backend(_cfg(args).tts)
+            if not backend:
+                print(
+                    "error: no cloning backend is configured; pass --backend to name it",
+                    file=sys.stderr,
+                )
+                return 2
+            if not args.yes:
+                if not sys.stdin.isatty():
+                    print(
+                        "refusing to record consent non-interactively without --yes",
+                        file=sys.stderr,
+                    )
+                    return 2
+                print(consent.ACK_TEXT)
+                try:
+                    answer = input("Type 'yes' to record this consent: ").strip().lower()
+                except (EOFError, KeyboardInterrupt):
+                    # Ctrl-D / Ctrl-C must refuse, never traceback or hang.
+                    print("\nconsent not recorded (no acknowledgment given)")
+                    return 1
+                if answer != "yes":
+                    print("consent not recorded")
+                    return 1
+            rec = consent.grant(
+                args.reference,
+                backend=backend,
+                note=args.note,
+                ack_text_version=args.ack_text_version or consent.ACK_TEXT_VERSION,
+                root=root,
+            )
+            print(f"recorded consent {rec.id} for {rec.reference} ({rec.backend})")
+            consent.emit_disclosure(sys.stdout)
+            return 0
+        if action == "revoke":
+            if not args.value:
+                print("error: consent revoke needs a record id or digest", file=sys.stderr)
+                return 2
+            removed = consent.revoke(args.value, root)
+            print(f"revoked {removed} consent record(s)")
+            return 0 if removed else 1
+    except AIVoiceError as exc:
+        return _fail(exc)
+    return 2
+
+
+def cmd_support(args) -> int:
+    cfg = _cfg(args)
+    from .support import write_bundle
+
+    path = write_bundle(cfg, Path(args.output) if args.output else None)
+    print(f"wrote {path}")
+    print("the bundle contains no audio, transcripts, model weights or credentials")
     return 0
 
 
@@ -658,7 +822,8 @@ def _doctor_checks(cfg: Config) -> list[tuple[str, str, str]]:
                     _check(
                         label,
                         False,
-                        f"not importable ({cause}); repair core dependencies with `./scripts/install_system.sh`",
+                        f"not importable ({cause}); install the TTS extra with "
+                        "`pip install 'aivoice[piper]'` or run `./scripts/install_system.sh`",
                         warn=False,
                     )
                 )
@@ -880,7 +1045,7 @@ def cmd_bench(args) -> int:
         print(_stats_row(name, st, len(audio16) / 16000 if name in ("denoise", "stt") else None))
 
     stage_totals = {k: v.p95_ms for k, v in results.items() if k in ("denoise", "stt", "llm", "tts")}
-    bottleneck = max(stage_totals, key=stage_totals.get) if stage_totals else "none"
+    bottleneck = max(stage_totals, key=lambda k: stage_totals[k]) if stage_totals else "none"
     print(f"\nbottleneck (p95): {bottleneck}")
     print("note: end-to-end perceived latency is lower than the sum because TTS starts on the first clause.")
 
@@ -999,7 +1164,8 @@ def main(argv: list[str] | None = None) -> int:
         "inbound": cmd_inbound, "bench": cmd_bench, "selftest": cmd_selftest,
         "doctor": cmd_doctor, "devices": cmd_devices, "route": cmd_route,
         "profile": cmd_profile, "packs": cmd_packs, "download": cmd_download,
-        "config": cmd_config, "glossary": cmd_glossary,
+        "config": cmd_config, "glossary": cmd_glossary, "support": cmd_support,
+        "setup": cmd_setup, "consent": cmd_consent,
     }
     try:
         return handlers[args.cmd](args)

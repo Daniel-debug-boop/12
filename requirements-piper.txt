@@ -1,0 +1,8 @@
+# Optional default TTS engine.
+#
+# piper-tts is licensed GPL-3.0-or-later. Installing it keeps the official
+# Piper release terms: if you redistribute an application that links it, that
+# application is a GPL-3.0-or-later work. See docs/LEGAL.md for the options
+# (ship under the GPL, isolate the engine in a separate process with counsel,
+# or use the Apache-2.0 Kokoro backend instead).
+piper-tts>=1.5,<2
