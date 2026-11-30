@@ -32,6 +32,26 @@ def test_glossary_lists_terms(capsys) -> None:
     assert "glossary:" in capsys.readouterr().out
 
 
+def test_glossary_suggest_mines_transcripts(tmp_path, capsys) -> None:
+    (tmp_path / "utt_0001.txt").write_text(
+        '{"in": "we deploy to kuberneddies tonight", "out": "ignored"}',
+        encoding="utf-8",
+    )
+    code = cli.main(
+        ["glossary", "suggest", "--from", str(tmp_path), "--min-count", "1", "--json"]
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload and payload[0]["canonical"] == "Kubernetes"
+    assert "kuberneddies" in payload[0]["variants"][0].lower()
+
+
+def test_glossary_suggest_reports_missing_sources(tmp_path, capsys) -> None:
+    code = cli.main(["glossary", "suggest", "--from", str(tmp_path / "nope")])
+    assert code == 1
+    assert "no transcripts found" in capsys.readouterr().err
+
+
 def test_glossary_repairs_text(capsys) -> None:
     assert cli.main(["glossary", "--text", "i has went to kubernetes yesterday"]) == 0
     out = capsys.readouterr().out

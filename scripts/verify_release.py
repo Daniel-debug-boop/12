@@ -53,6 +53,7 @@ REQUIRED_MANIFEST = [
     "scripts/bench_tts.py",
     "scripts/verify_release.py",
     "docs/BENCHMARK.md",
+    "docs/assets/hero.svg",
     "examples/cloner_openvoice2.py",
 ]
 
@@ -146,7 +147,7 @@ def _check_manifest(report: Report) -> None:
         elif rel.startswith("scripts/"):
             pattern = "recursive-include scripts"
         elif rel.startswith("docs/"):
-            pattern = "recursive-include docs *.md"
+            pattern = "recursive-include docs"
         elif rel.startswith("examples/"):
             pattern = "recursive-include examples *.py"
         else:
@@ -214,6 +215,7 @@ def _check_sdist(report: Report, sdist: Path) -> None:
         "scripts/bench_tts.py",
         "scripts/verify_release.py",
         "docs/BENCHMARK.md",
+        "docs/assets/hero.svg",
         "README.md",
     ):
         report.check(any(n.endswith("/" + rel) for n in names), f"{sdist.name}: {rel}")

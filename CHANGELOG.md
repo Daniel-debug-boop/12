@@ -33,6 +33,16 @@ All notable changes are recorded here. The format follows
   and `--pad-s`, so turn boundaries and thread headroom can be measured on a
   real corpus instead of guessed.
 
+- **`aivoice glossary suggest`** (`aivoice/text/suggest.py`): mines saved
+  utterances and transcript log lines for windows that scored just below the
+  fuzzy auto-correct threshold, ranks them by repetition, and prints the
+  `variants` to add. It never edits the glossary; `--from`, `--min-score`,
+  `--min-count`, `--limit` and `--json` shape the report. Windows that overlap
+  an existing term or listed variant are excluded.
+- **Animated README**: an isometric, animated SVG hero
+  (`docs/assets/hero.svg`) plus a Mermaid architecture diagram, measured-at-a-
+  glance table and stage-latency table. Every number links to the document that
+  measured it.
 - **TTS budget gate** (`scripts/bench_tts.py`): times the configured backend
   without opening an audio device and exits 3 (RTF), 5 (first clause) or 4
   (backend unavailable). Piper measures RTF 0.039 and a 148 ms first clause

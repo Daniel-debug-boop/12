@@ -1,38 +1,102 @@
-# AIVoice: Real-Time CPU Voice Pipeline
+<p align="center">
+  <img src="docs/assets/hero.svg" alt="Animated isometric AIVoice pipeline: microphone, denoise, Whisper STT, Gemma 3 rewrite and Piper TTS feeding a virtual microphone" width="100%" />
+</p>
 
-A local speech pipeline that processes microphone audio and returns denoised,
-corrected or translated speech to a virtual microphone. It works with Zoom,
-Discord, Google Meet, Waydroid, browser calls and other applications that accept
-a microphone input.
+<h1 align="center">AIVoice</h1>
+
+<p align="center">
+  <b>Real-time voice, on CPU, inside the call.</b><br/>
+  Denoise → speech recognition → glossary-pinned wording → synthesis into a virtual microphone.
+</p>
+
+<p align="center">
+  <a href="https://github.com/Daniel-debug-boop/KlangPipe/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Daniel-debug-boop/KlangPipe/actions/workflows/ci.yml/badge.svg" /></a>
+  <a href="https://github.com/Daniel-debug-boop/KlangPipe/actions/workflows/e2e.yml"><img alt="Nightly real-model suite" src="https://github.com/Daniel-debug-boop/KlangPipe/actions/workflows/e2e.yml/badge.svg" /></a>
+  <img alt="Python 3.10–3.13" src="https://img.shields.io/badge/python-3.10%E2%80%933.13-3776ab?logo=python&logoColor=white" />
+  <img alt="Platform Linux" src="https://img.shields.io/badge/platform-linux%20%C2%B7%20macOS%20%C2%B7%20WSL2-0f172a?logo=linux&logoColor=white" />
+  <img alt="License MIT" src="https://img.shields.io/badge/license-MIT-22d3ee" />
+  <img alt="No GPU" src="https://img.shields.io/badge/GPU-not%20required-34d399" />
+</p>
+
+<p align="center">
+  <a href="#quick-start-linux">Quick start</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#key-features">Features</a> ·
+  <a href="#reference-latency">Latency</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="#distribution">Distribution</a>
+</p>
 
 > **Project identity:** the repository is **KlangPipe**; the product, Python
 > distribution and CLI are **AIVoice** (`aivoice`). The console command, the
 > `aivoice` package and the `AIVoice` name in the docs all refer to this project.
 
-**Pipeline:** microphone capture → denoising → speech recognition → optional
-text correction or translation → speech synthesis → virtual microphone.
-
-```
-┌─────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐    ┌───────────┐
-│  Mic    │───▶│ Denoise  │───▶│  STT     │───▶│  Guard   │───▶│   LLM    │───▶│   TTS     │───▶ AI_Clean_Mic
-│ (16 kHz)│    │ spectral │    │Whisper   │    │ fast-skip│    │ Gemma 3  │    │ Piper     │
-└─────────┘    └──────────┘    └──────────┘    └──────────┘    └──────────┘    └───────────┘
-                                                                         ▲
-                                                                         │
-                                                            Glossary pins names/prices/times
-```
-
-The default configuration runs on CPU and requires no GPU. The reference
-environment is 2 vCPU with 7 GB RAM; latency depends on CPU allocation, audio
-length, and the selected models. Downloaded model files require approximately
-0.95 GB by default; optional Kokoro adds about 354 MB.
+AIVoice sits between your microphone and the application you are already in. It
+cleans the audio, transcribes it locally, repairs the wording it knows is
+commercially important, optionally rewrites or translates it, and speaks the
+result into a virtual microphone that Zoom, Discord, Google Meet, Waydroid and
+browser calls select like any other input device.
 
 **Platform caveats:** Linux with PulseAudio or PipeWire (`pactl`) is the tested
 live-call target (Ubuntu 24.04); allow at least 2 CPU cores, 4 GB RAM and 2 GB
 free disk, with 2 vCPU / 7 GB RAM as the measured reference. macOS can run
 capture/playback and file workflows but needs a third-party virtual audio
-device for a virtual microphone. On Windows, use WSL2; live audio routing needs
-a reachable host PulseAudio/PipeWire server. A GPU is not required.
+device (BlackHole) for a virtual microphone. On Windows, use WSL2; live audio
+routing needs a reachable host PulseAudio/PipeWire server. A GPU is not
+required, and no audio leaves the machine.
+
+### At a glance
+
+| | Measured on the 2-vCPU reference | Where it comes from |
+|---|---|---|
+| **First audio** | 1.03 s p95 from the last speech sample to first audio, endpointing included | [`docs/SIMULATED_MIC.md`](docs/SIMULATED_MIC.md) |
+| **Accuracy** | WER 0.000 on NOIZEUS street noise at 10 dB | [`docs/SIMULATED_MIC.md`](docs/SIMULATED_MIC.md) |
+| **Synthesis** | Piper RTF 0.039, 148 ms first clause | [`docs/BENCHMARK.md`](docs/BENCHMARK.md) |
+| **Memory** | 916 MB peak RSS for a long turn, 2662 MB ceiling on the 4 GB tier | [`docs/SIMULATED_MIC.md`](docs/SIMULATED_MIC.md) |
+| **Footprint** | ~0.95 GB of models; Kokoro adds ~354 MB | `aivoice doctor` |
+
+These are recorded measurements, not targets; re-run `aivoice bench` and
+[`scripts/stress_simulated_mic.py`](scripts/stress_simulated_mic.py) on your own
+hardware before quoting them.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+  A["🎙️ Microphone<br/>16 kHz · block framing"] --> B["Spectral gate<br/>~1 ms"]
+  B --> C["faster-whisper tiny<br/>int8 · p50 1.2 s"]
+  C --> D{"Fast-skip guard<br/>5 ms"}
+  D -->|"filler / short reply"| H["Clause splitter"]
+  D --> E["Glossary<br/>repair + mask"]
+  E --> F["Gemma 3 1B<br/>rewrite or translate"]
+  F --> G["Content-retention check"]
+  G --> H
+  H --> I["Piper TTS<br/>first clause first"]
+  I --> J["Virtual mic<br/>AI_Clean_Mic"]
+  G -.->|"a fact went missing → speak the transcript"| H
+  E -.->|"canonical names and prices restored"| G
+```
+
+The glossary is the spine of the design: it biases Whisper's decoder toward
+canonical spellings, repairs near-misses, and masks names, prices and times as
+`[[T0]]` before the language model sees them. If the model drops a mask, the
+rewrite is rejected and the corrected transcript is spoken instead. Every
+stage is bounded by a timeout and accepts a barge-in signal that aborts within
+one token.
+
+| Stage | Default | p50 | p95 |
+|---|---|---|---|
+| Denoise | spectral gate (numpy 2.x) | 1 ms | 2 ms |
+| STT | faster-whisper tiny INT8, beam 1 | 1.2 s | 1.4 s |
+| Guard | fast-skip decision | 0.1 ms | 0.2 ms |
+| LLM | Gemma 3 1B Instruct Q4_K_M | 1.8 s | 2.0 s |
+| TTS | Piper medium ONNX | 0.4 s | 0.5 s |
+
+Full tables, host-load caveats and the deliberate non-changes are in
+[`docs/BENCHMARK.md`](docs/BENCHMARK.md); [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+documents the threads, queues and shutdown order.
 
 ---
 
@@ -116,12 +180,15 @@ To install with the optional LLM compiler step, use `./scripts/install_system.sh
 | **TTS** | **Piper** medium ONNX (default), with configurable speed and prosody. Kokoro is a separately installed/downloaded opt-in backend. |
 | **Streaming** | Translation can stream by clause; grammar rewrites are checked for content loss before playback. |
 | **Glossary** | Exact/fuzzy repair + mask/restore so prices/names never disappear. |
+| **Glossary mining** | `aivoice glossary suggest` scans saved transcripts for near-miss terms and proposes the variants to add. |
 | **Barge-in** | Generation counter flushes playback + drops stale LLM tokens in <1 token. |
 | **Push-to-talk** | Socket / stdin / global key — exact boundaries, no silence guessing. |
 | **Inbound** | Monitor sink → translate foreign speakers into your headphones. |
 | **Packs** | Language/accent bundles (Urdu→English, etc.) as checksum-pinned zips (HTTPS-only, `--sha256`). |
 | **Auto-profile** | Detects Discord/Zoom/Game and auto-tunes latency vs correctness. |
-| **Metrics** | Per-stage p50/p95 + JSONL sink for Grafana/Loki. |
+| **Metrics** | Per-stage p50/p95 + JSONL sink for Grafana/Loki, optional Prometheus endpoint. |
+| **Release gates** | Every PR build runs `scripts/verify_release.py`; the nightly real-model job gates TTS on RTF and first-clause latency. |
+| **No sound card?** | `scripts/stress_simulated_mic.py` drives the real threads from a WAV or the NOIZEUS corpus, with an RSS ceiling. |
 
 ### Speech synthesis modes
 
@@ -169,6 +236,7 @@ aivoice consent grant --reference ref.wav --backend expressive-worker:openvoice-
 aivoice consent list       # cloning consent ledger (see docs/SETUP.md)
 aivoice consent verify     # check the ledger's SHA-256 chain is intact
 aivoice glossary --text "i has went to kubernetes"
+aivoice glossary suggest      # mine saved transcripts for near-miss terms
 aivoice upgrade            # migrate an existing config to the current schema
 aivoice license            # GPL/MIT obligations of this install
 aivoice privacy            # what this install stores; --purge deletes it
@@ -319,6 +387,32 @@ the reference tests.
 2. `correct_transcript` repairs near-misses (exact + fuzzy).
 3. `protect` masks facts as `[[T0]]` before the LLM; `restore` puts them back. If the LLM drops a mask, the rewrite is **rejected** and the corrected transcript is spoken instead — a price or name **never silently disappears**.
 
+The model is only as good as its variants, and the spellings it misses are
+already in your logs. `suggest` mines what this install saved
+(`runtime.save_wav_dir/utt_*.txt`, the transcript lines in `logs/`, or paths you
+pass with `--from`), scores every token window exactly as the repair pass does,
+and prints the spellings that landed **below** the auto-correct threshold but
+close enough to be worth pinning:
+
+```bash
+$ aivoice glossary suggest
+mined 412 transcript(s) from 3 file(s)
+near misses below the 0.90 auto-correct threshold:
+
+  canonical            observed                 score  seen  source
+  Kubernetes           kubernetties              0.82     6  utt_0043.txt (+2)
+  Ayesha Khan          aisha khann              0.79     2  call.log
+
+add one as a variant in /home/me/.aivoice/config/glossary.json:
+  {"canonical": "Kubernetes", "variants": ["kubernetties"]}
+```
+
+Nothing is edited automatically: review the list, then add the variants you
+recognise. `--min-count` (default 2), `--min-score` (default 0.62), `--limit`
+and `--json` control the report. Windows that already match a term — including
+"Kubernetes and" — are excluded, and the tightest window in each region wins,
+so a suggestion is a real spelling, not a fragment of a sentence.
+
 ---
 
 ## Push-to-Talk (exact boundaries)
@@ -400,6 +494,21 @@ then select it with `--set tts.backend=kokoro`.
 
 ---
 
+## Documentation
+
+| Document | What it answers |
+|---|---|
+| [`docs/SETUP.md`](docs/SETUP.md) | Install, first run, verifying a release artifact |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Threads, queues, shutdown order, why each stage is built the way it is |
+| [`docs/BENCHMARK.md`](docs/BENCHMARK.md) | Per-stage latency, the TTS gate, host-load caveats, deliberate non-changes |
+| [`docs/SIMULATED_MIC.md`](docs/SIMULATED_MIC.md) | NOIZEUS stress runs, hardware tiers, VAD findings, memory ceilings |
+| [`docs/LIVE_TESTING.md`](docs/LIVE_TESTING.md) | The live Discord/Zoom acceptance checklist |
+| [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | Every common failure and its fix, per platform |
+| [`docs/LEGAL.md`](docs/LEGAL.md) | What GPL Piper and the Gemma Terms mean for distribution |
+| [`docs/LAUNCH_READINESS.md`](docs/LAUNCH_READINESS.md) | What is shipped and verified, and what only the owner can unblock |
+
+---
+
 ## Project Structure
 
 ```
@@ -426,6 +535,7 @@ aivoice/
 ├── text/
 │   ├── chunker.py       # streaming clause/sentence splitter
 │   ├── glossary.py      # repair / mask / restore
+│   ├── suggest.py       # mine transcripts for near-miss terms
 │   └── guard.py         # 5 ms fast-skip decision
 ├── metrics.py           # percentiles + counters + JSONL
 ├── errors.py            # typed exceptions
@@ -449,6 +559,7 @@ tests/
 ├── test_guard.py
 ├── test_chunker.py
 ├── test_glossary.py
+├── test_glossary_suggest.py
 ├── test_metrics.py
 ├── test_audio.py
 ├── test_llm.py

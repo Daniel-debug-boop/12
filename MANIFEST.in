@@ -21,4 +21,4 @@ recursive-include legal *.md
 recursive-include scripts *.sh *.py
 recursive-include tests *.py
 recursive-include examples *.py
-recursive-include docs *.md
+recursive-include docs *.md *.svg

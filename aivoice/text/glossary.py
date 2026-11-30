@@ -326,6 +326,12 @@ class Glossary:
                 return term
         return None
 
+    def term_spans(self, text: str) -> list[tuple[int, int]]:
+        """Spans already covered by a canonical term or a listed variant."""
+        if self._mask_re is None:
+            return []
+        return [(m.start(), m.end()) for m in self._mask_re.finditer(text)]
+
     def _protected_spans(self, text: str) -> list[tuple[int, int]]:
         spans: list[tuple[int, int]] = []
         for pat in self._compiled_protected:
