@@ -41,11 +41,12 @@ class Stats:
     p95_ms: float
     max_ms: float
     min_ms: float
+    p99_ms: float = 0.0
 
     def as_row(self) -> str:
         return (
             f"{self.count:>5}  {self.p50_ms:>8.1f}  {self.p90_ms:>8.1f}  "
-            f"{self.p95_ms:>8.1f}  {self.mean_ms:>8.1f}  {self.max_ms:>8.1f}"
+            f"{self.p95_ms:>8.1f}  {self.p99_ms:>8.1f}  {self.mean_ms:>8.1f}  {self.max_ms:>8.1f}"
         )
 
 
@@ -112,13 +113,20 @@ class Metrics:
             p95_ms=_percentile(vals, 0.95),
             max_ms=vals[-1],
             min_ms=vals[0],
+            p99_ms=_percentile(vals, 0.99),
         )
 
     def summary(self) -> dict[str, Stats]:
         return {name: self.stats(name) for name in self.names()}
 
     def table(self, title: str = "stage timings (ms)") -> str:
-        rows = [f"{title}", f"{'stage':<28}{'n':>5}  {'p50':>8}  {'p90':>8}  {'p95':>8}  {'mean':>8}  {'max':>8}"]
+        rows = [
+            f"{title}",
+            (
+                f"{'stage':<28}{'n':>5}  {'p50':>8}  {'p90':>8}  {'p95':>8}  "
+                f"{'p99':>8}  {'mean':>8}  {'max':>8}"
+            ),
+        ]
         for name, st in sorted(self.summary().items()):
             rows.append(f"{name:<28}{st.as_row()}")
         counters = self.counters()

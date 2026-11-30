@@ -91,14 +91,52 @@ Gemma Terms acceptance and `llama-cpp-python`, neither in the default install).
 
 ### Real NOIZEUS, one live turn each (turn padded 0.8 s)
 
+Latency is measured from the **last speech sample**, not from the VAD decision:
+see "Where the second goes" below. Earlier numbers on this page started at the
+decision and understated a turn by the whole endpointing window.
+
 | Clip | VAD threshold | STT | WER | e2e first audio | Peak RSS |
 |------|---------------|-----|-----|-----------------|----------|
-| street 10 dB `sp26` | 0.5 | tiny | **0.000** (3 runs identical) | 657–676 ms | 821 MB |
-| clean `sp02` | 0.5 | tiny | **0.000** | 671 ms | 821 MB |
-| clean `sp01` | 0.5 | tiny | 0.500 | 648 ms | 822 MB |
-| clean `sp01` | 0.5 | base.en | **0.250** | 716 ms | 977 MB |
-| babble 5 dB `sp01` | 0.2 | tiny | 0.875 | 629 ms | 826 MB |
-| car 0 dB `sp16` | 0.2 | tiny | 1.429 (`Thanks for watching!`) | 557 ms | 850 MB |
+| street 10 dB `sp26` | 0.5 | tiny | **0.000** (3/3 identical) | **1010–1034 ms** (3 runs) | 821 MB |
+| clean `sp02` | 0.5 | tiny | **0.000** (3/3) | **1038–1053 ms** | 821 MB |
+| clean `sp01` | 0.5 | tiny | 0.500 | 648 ms* | 822 MB |
+| clean `sp01` | 0.5 | base.en | **0.250** | 716 ms* | 977 MB |
+| babble 5 dB `sp01` | 0.2 | tiny | 0.875 | 629 ms* | 826 MB |
+| car 0 dB `sp16` | 0.2 | tiny | 1.429 (`Thanks for watching!`) | 557 ms* | 850 MB |
+
+\* Measured before the timestamp correction; add the endpointing window
+(~250 ms) for a like-for-like figure. They are kept to show WER, which the
+correction does not change.
+
+### Where the second goes
+
+On a 2.5 s clip, a turn is ~1.03 s from the last word to first audio:
+
+| Segment | Measured | What it is |
+|---------|----------|------------|
+| Endpointing | 350 ms (250 ms at `min_silence_ms: 250`) | waiting to be sure the user stopped |
+| Speech end → transcript | ~550 ms + window = ~900 ms | faster-whisper tiny on 2.5 s of audio |
+| Transcript → first sample | 119–168 ms | clause TTS synthesis |
+| First sample → device submit | 0.7–1.2 ms | `player.play` on the WAV sink |
+
+STT is 55–60% of the turn; the endpointing window is the next largest and the
+only part that can be cut without touching accuracy. `min_silence_ms: 250` saves
+100 ms and kept WER 0.000 on `sp02`, `sp07` and street `sp26`, and unchanged on
+`sp01` (0.500, the tiny-model miss). It is **not** the default: a live room with
+breaths needs the 350 ms; measure on your own microphone first.
+
+### Adaptive endpointing: measured, and left off
+
+The adaptive variant trims 100 ms after confident, steady speech and adds
+100 ms when the recent window shows VAD dropouts. On real 8 kHz corpus audio it
+classified **every** clip as hesitant (window 450 ms), so it added 100 ms
+instead of saving any; the trimmed audio was identical to the fixed 350 ms case
+because the tail is cut to 100 ms either way. A 150 ms trim was worse: it
+clipped the final word of "…great young actress" (WER 0.111).
+
+Therefore `vad.adaptive_endpoint` defaults to **false**; it is available for
+16 kHz microphone input where the classifier can be validated. The static
+`min_silence_ms: 250` setting is the measured 100 ms win.
 
 The per-sentence spread is the finding: `sp01` ("The birch canoe slid on the
 smooth planks") is a known tiny-model miss even on clean audio — it hears
@@ -112,6 +150,68 @@ NOIZEUS files are 8 kHz 16-bit PCM, upsampled to 16 kHz on load. That band
 limit, not the pipeline, is most of the tiny-model error on `sp01`: the same
 model reads the same sentence perfectly from 16 kHz speech. Do not treat these
 WERs as the live-microphone accuracy; they are the hard, band-limited floor.
+
+### Clause-level TTS
+
+The fast path used to hand the whole transcript to Piper as one job. It now
+chunks it into clauses, so synthesis of clause 1 starts while clauses 2–4 are
+still queued:
+
+| Text | Synthesis of first audio |
+|------|--------------------------|
+| 4-sentence paragraph, one job | **568 ms** for 14.5 s of audio |
+| same paragraph, clause 1 only | **143 ms** for 3.7 s of audio |
+
+In the pipeline the paragraph turn produced 3–4 TTS jobs (176–332 ms each) and
+first audio 362 ms after the transcript, instead of waiting for one 568 ms
+synthesis. Short replies are one clause and pay nothing extra. The LLM path
+already streamed clauses; this closes the same gap when the LLM is off or fast-skip
+fires.
+
+### Overlapping STT with a long monologue
+
+Whisper is not a streaming decoder: a chunk can only be recognised once it
+exists. The stages already overlap (VAD, STT, LLM and TTS run on their own
+threads with bounded queues), so the only strictly sequential boundary is
+"the utterance ends before STT starts". `vad.max_utterance_s` bounds that: at
+20 s a 15.6 s monologue is one job; at 6 s it is decoded in chunks while the
+user is still speaking.
+
+| `max_utterance_s` | STT jobs for a 15.6 s monologue | STT p50 | First audio |
+|-------------------|--------------------------------|---------|-------------|
+| 20 (default) | 1 | 660 ms | after the monologue ends |
+| 6 | 3–4 | 553 ms | after ~6 s, while the user still talks |
+
+This is not the default for a conversation: forced cuts can split a word (WER
+at the boundary was not scored — the long clip is synthesized speech), and the
+assistant starts speaking before the user has finished. Use it for dictation or
+interpreting, where overlap is the point, and prefer push-to-talk when the AI
+must never talk over the speaker.
+
+### Models stay warm
+
+`prepare()` loads and warms whisper, Piper, the denoiser and (when enabled)
+Gemma before the first frame is captured; the VAD ONNX graph is warmed in
+`start()` right after the segmenter is built. The harness shows no cold-start
+outlier: the first turn's STT is the same ~550 ms as every later turn.
+
+### Hot-path framing cost
+
+The hot loop used `np.concatenate` for every 32 ms capture block. It now appends
+into a pre-allocated buffer and feeds views:
+
+| Approach | Cost per 512-sample frame |
+|----------|---------------------------|
+| concatenate + slice (old) | 1.19 µs |
+| pre-allocated buffer (new) | **0.59 µs** |
+
+Both are ~0.002–0.004% of a 32 ms block, so this was never a p95 contributor;
+the change removes the per-frame allocation, not a bottleneck. The audio path
+stays in-process (PortAudio callback and `player.play`); the only subprocess is
+the opt-in expressive TTS worker.
+
+The guard's `/proc/self/status` read costs ~39 µs, i.e. **0.16% of one core** at
+a 25 ms interval, and runs on its own thread, so it does not block audio.
 
 ### Turn boundaries, denoise and VAD tuning
 
@@ -167,7 +267,7 @@ Two concurrent calls (2 vCPU / 4 GB, 3.3 s clip each, admission allowed them):
 
 | Streams | Peak RSS | STT p50 | e2e p95 | WER |
 |---------|----------|---------|---------|-----|
-| 1 | 821 MB | 521 ms | 663 ms | 0.000 |
+| 1 | 821 MB | 521 ms | 663 ms (pre-correction) | 0.000 |
 | 2 | 1296 MB | 534 / 521 ms | 674 / 656 ms | 0.000 / 0.000 |
 
 Short clips overlap so little that two calls still look healthy; sustained

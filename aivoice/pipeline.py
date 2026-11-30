@@ -105,13 +105,17 @@ class Pipeline:
         self._gen_lock = threading.Lock()
         self._next_id = 0
         self._t0 = time.perf_counter()
-        self._frame_buf = np.zeros(0, dtype=np.float32)
+        # Pre-allocated framing buffer: capture blocks are appended by index and
+        # consumed as views, so the hot path allocates no per-frame arrays.
+        self._frame_buf = np.zeros(FRAME * 4, dtype=np.float32)
+        self._frame_fill = 0
         # Shutdown ordering: a worker may only give up on an empty queue once the
         # stage before it has finished, otherwise the last utterance is lost.
         self._vad_done = threading.Event()
         self._stt_done = threading.Event()
         self._llm_done = threading.Event()
         self._first_audio_at: dict[int, float] = {}
+        self._stt_done_at: dict[int, float] = {}
         self._segmenter: Any = None
         self._fatal: str | None = None
         self.cue = Cue(cfg.runtime.status_cue, notify=cfg.runtime.notify)
@@ -159,6 +163,9 @@ class Pipeline:
             self._segmenter = build_segmenter(
                 self.cfg.vad, self.cfg.audio.capture_rate, on_speech_start=self._on_speech_start
             )
+        warm = getattr(self._segmenter, "warmup", None)
+        if callable(warm):
+            warm()
         self.player = (
             player
             if player is not None
@@ -311,6 +318,16 @@ class Pipeline:
         """Push one capture block, as the PortAudio callback would."""
         self._on_frame(np.asarray(frame, dtype=np.float32))
 
+    def _push_frame(self, frame: np.ndarray) -> None:
+        """Append a capture block to the pre-allocated buffer (rarely grows)."""
+        need = self._frame_fill + frame.size
+        if need > self._frame_buf.size:
+            grown = np.zeros(max(need, self._frame_buf.size * 2), dtype=np.float32)
+            grown[: self._frame_fill] = self._frame_buf[: self._frame_fill]
+            self._frame_buf = grown
+        self._frame_buf[self._frame_fill : need] = frame
+        self._frame_fill = need
+
     def _on_frame(self, frame: np.ndarray) -> None:
         try:
             self._frame_q.put_nowait(frame)
@@ -351,11 +368,16 @@ class Pipeline:
                     if self._stop.is_set():
                         break
                     continue
-                self._frame_buf = np.concatenate([self._frame_buf, frame])
-                while self._frame_buf.size >= FRAME:
-                    chunk, self._frame_buf = self._frame_buf[:FRAME], self._frame_buf[FRAME:]
+                self._push_frame(frame)
+                while self._frame_fill >= FRAME:
+                    # feed() copies what it keeps, so the view is safe here.
+                    chunk = self._frame_buf[:FRAME]
                     for seg in self._segmenter.feed(chunk):
                         self._enqueue_utterance(seg)
+                    remaining = self._frame_fill - FRAME
+                    if remaining:
+                        self._frame_buf[:remaining] = self._frame_buf[FRAME : self._frame_fill]
+                    self._frame_fill = remaining
             for seg in self._segmenter.flush():
                 self._enqueue_utterance(seg)
         finally:
@@ -374,7 +396,9 @@ class Pipeline:
             id=self._next_id,
             audio=seg.audio,
             sample_rate=seg.sample_rate,
-            end_ts=self._t0 + seg.end_s,
+            # Measure from the last speech sample; the endpointing window after
+            # it is time the user already spent waiting, not pipeline latency.
+            end_ts=self._t0 + (seg.speech_end_s if seg.speech_end_s is not None else seg.end_s),
             generation=gen,
         )
         try:
@@ -409,6 +433,13 @@ class Pipeline:
                 with self.metrics.timer("stt_ms"):
                     tr = self.transcriber.transcribe(clean, item.sample_rate)
                 self.metrics.record("stt_rtf", tr.latency_ms / max(1.0, tr.duration_s * 1000))
+                # Speech end -> transcript ready, the part of the turn a caller
+                # waits through before any synthesis can start.
+                stt_done = time.perf_counter()
+                self.metrics.record("stt_end_to_done_ms", (stt_done - item.end_ts) * 1000)
+                self._stt_done_at[item.id] = stt_done
+                if len(self._stt_done_at) > 200:
+                    self._stt_done_at.pop(next(iter(self._stt_done_at)))
                 if not tr.text.strip():
                     log.info("[%d] (no speech recognised)", item.id)
                     continue
@@ -482,10 +513,10 @@ class Pipeline:
             if decision.action is Action.SKIP_LLM:
                 self.metrics.counter("llm_skipped")
                 log.info("[%d] fast-skip LLM (%s): %r", job.id, decision.reason, decision.text[:90])
-                self._emit(job, decision.text, source="skip")
+                self._emit_chunks(job, decision.text, source="skip")
                 return
         if not self.cfg.llm.enabled or self.cfg.runtime.mode == "passthrough":
-            self._emit(job, job.text, source="skip")
+            self._emit_chunks(job, job.text, source="skip")
             return
 
         mode = "translate" if self.cfg.runtime.mode == "translate" else "rewrite"
@@ -572,6 +603,24 @@ class Pipeline:
                 encoding="utf-8",
             )
 
+    def _emit_chunks(self, job: TextJob, text: str, *, source: str) -> None:
+        """Speak the first completed clause while later ones are still queued.
+
+        Without this, a long transcript was synthesized as one blob: Piper had
+        to wait for the whole text before the first sample existed. Clause-sized
+        jobs let the TTS worker start on clause 1 immediately.
+        """
+        chunker = SentenceChunker(
+            min_chars=18,
+            max_chars=min(110, self.cfg.tts.max_chars),
+            first_min_chars=self.cfg.tts.first_chunk_min_chars,
+        )
+        chunks = chunker.feed(text) + chunker.flush()
+        if not chunks:
+            return
+        for chunk in chunks:
+            self._emit(job, chunk, source=source)
+
     def _emit(self, job: TextJob, text: str, *, source: str) -> None:
         text = (text or "").strip()
         if not text or self._is_stale(job.generation):
@@ -608,6 +657,15 @@ class Pipeline:
                     self.metrics.record(
                         "e2e_first_audio_ms", (self._first_audio_at[job.id] - job.end_ts) * 1000
                     )
+                    # Split the turn so a regression can be attributed: STT done
+                    # -> first synthesized sample, and sample -> submitted to the
+                    # output device.
+                    stt_done = self._stt_done_at.get(job.id)
+                    if stt_done is not None:
+                        self.metrics.record(
+                            "stt_done_to_first_audio_ms",
+                            (self._first_audio_at[job.id] - stt_done) * 1000,
+                        )
                     if len(self._first_audio_at) > 200:
                         for old in sorted(self._first_audio_at)[:-100]:
                             self._first_audio_at.pop(old, None)
@@ -615,6 +673,11 @@ class Pipeline:
                 self.metrics.record("tts_audio_s", audio.size / sr)
                 assert self.player is not None
                 self.player.play(audio, sr)
+                first_at = self._first_audio_at.get(job.id)
+                if first_at is not None:
+                    self.metrics.record(
+                        "first_audio_to_submit_ms", (time.perf_counter() - first_at) * 1000
+                    )
                 self.cue.speaking()
                 log.debug("[%d] spoke %r", job.id, job.text[:60])
             except AIVoiceError as exc:

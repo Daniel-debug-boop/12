@@ -482,6 +482,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="override vad.threshold (noisy audio tuning)")
     p.add_argument("--min-silence-ms", type=float, default=None,
                    help="override vad.min_silence_ms (turn-boundary tuning)")
+    p.add_argument("--no-adaptive-endpoint", action="store_true",
+                   help="disable adaptive endpointing (fixed min_silence_ms tail)")
+    p.add_argument("--max-utterance-s", type=float, default=None,
+                   help="override vad.max_utterance_s; short = STT starts mid-monologue");
     p.add_argument("--denoise-strength", type=float, default=None,
                    help="override denoise.strength (0..1)")
     p.add_argument("--timeout", type=float, default=0.0,
@@ -588,6 +592,10 @@ def main(argv: list[str] | None = None) -> int:
         cfg.vad.threshold = args.vad_threshold
     if args.min_silence_ms is not None:
         cfg.vad.min_silence_ms = int(args.min_silence_ms)
+    if args.no_adaptive_endpoint:
+        cfg.vad.adaptive_endpoint = False
+    if args.max_utterance_s is not None:
+        cfg.vad.max_utterance_s = float(args.max_utterance_s)
     if args.denoise_strength is not None:
         cfg.denoise.strength = args.denoise_strength
 
@@ -708,6 +716,8 @@ def main(argv: list[str] | None = None) -> int:
             "repeats": args.repeats, "llm": not args.no_llm, "sentence": args.sentence,
             "stt_model": cfg.stt.model, "stt_cpu_threads": cfg.stt.cpu_threads,
             "vad_threshold": cfg.vad.threshold, "min_silence_ms": cfg.vad.min_silence_ms,
+            "adaptive_endpoint": cfg.vad.adaptive_endpoint,
+            "max_utterance_s": cfg.vad.max_utterance_s,
             "denoise_strength": cfg.denoise.strength,
         },
         "admission": {

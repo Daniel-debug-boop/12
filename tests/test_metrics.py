@@ -62,3 +62,14 @@ def test_table_contains_counters():
     m.counter("drops")
     table = m.table()
     assert "x" in table and "drops=1" in table
+
+
+def test_percentiles_include_p99_for_tail_latency():
+    m = Metrics()
+    for i in range(1, 101):
+        m.record("stage", float(i))
+    st = m.stats("stage")
+    assert st.p50_ms == 50.5
+    assert st.p95_ms == 95.05
+    assert st.p99_ms == 99.01
+    assert "p99" in m.table()

@@ -73,11 +73,20 @@ estimates for the fast profile:
 
 | Profile | Turn measured | e2e first audio p95 | Peak RSS |
 |---------|---------------|---------------------|----------|
-| `fast_call` (tiny INT8 + Piper + Silero, LLM off) | NOIZEUS street 10 dB, 2.5 s speech | **663 ms** | 821 MB |
-| `fast_call`, two concurrent calls | same clip on 2 microphones | 674 / 656 ms | 1296 MB |
-| `fast_call`, accurate STT (`base.en`) | NOIZEUS clean, 2.5 s speech | 716 ms | 977 MB |
+| `fast_call` (tiny INT8 + Piper + Silero, LLM off) | NOIZEUS street 10 dB / clean, 2.5 s speech | **1010–1053 ms** (3 runs each) | 821 MB |
+| `fast_call`, two concurrent calls | same clip on 2 microphones | 674 / 656 ms (pre-correction) | 1296 MB |
+| `fast_call`, accurate STT (`base.en`) | NOIZEUS clean, 2.5 s speech | ~+100 ms over tiny | 977 MB |
 
-Details and the noisy-audio limits are in `docs/SIMULATED_MIC.md`.
+> **Correction.** An earlier revision of this page reported 663 ms for the fast
+> path. That was measured from the VAD's *decision* timestamp, the end of the
+> endpointing window, not the end of speech. The clock now starts at the last
+> speech sample, so the figure includes the 350 ms wait a caller experiences.
+> The 1.03 s turn is roughly 350 ms endpointing + 550 ms STT + 130–160 ms TTS
+> with clause-level synthesis; `min_silence_ms: 250` removes 100 ms of it at
+> unchanged WER on the measured clips.
+
+Details, the stage split and the noisy-audio limits are in
+`docs/SIMULATED_MIC.md`.
 
 ### What is measured, estimated or untested
 
@@ -90,8 +99,9 @@ Details and the noisy-audio limits are in `docs/SIMULATED_MIC.md`.
 | OpenVoice V2 timbre conversion | **untested** — needs a warm worker and the optional dependencies; it adds latency on top of Piper |
 | `aivoice inbound` translation loop | **untested in this environment** — needs two audio devices and a real call; it is not a single-call path |
 
-Do not read the 663 ms figure as an unqualified product claim: it is one CPU
-class (2 vCPU / 4 GB), a 2.5 s utterance, English, LLM off. A rewrite turn pays
+Do not read the ~1.03 s figure as an unqualified product claim: it is one CPU
+class (2 vCPU / 4 GB), a 2.5 s utterance, English, LLM off, and it includes the
+endpointing wait. A rewrite turn pays
 the LLM stage, and a low-end machine with one free core will be slower.
 
 ## SLO

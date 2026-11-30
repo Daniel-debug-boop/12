@@ -20,6 +20,11 @@ vad:
   hysteresis: 0.15
   min_speech_ms: 250
   min_silence_ms: 350         # lower = snappier, higher = fewer cut-offs
+  # Adaptive endpointing (opt-in): steady speech ends 100 ms sooner, hesitant
+  # speech waits 100 ms longer. Measured on real 8 kHz corpus audio it always
+  # chose "hesitant", so it is off by default; `min_silence_ms: 250` is the
+  # validated fast setting (same WER on clean and 10 dB street clips).
+  adaptive_endpoint: false
   pre_roll_ms: 300            # keeps the first phoneme when speech starts
   max_utterance_s: 20.0
   model_path: models/silero_vad_int8.onnx

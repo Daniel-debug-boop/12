@@ -10,7 +10,8 @@ Verified without a sound card, by the simulated-microphone harness on
 2 vCPU / 4 GB (see `docs/SIMULATED_MIC.md` for numbers):
 
 - the real VAD → denoise → STT → TTS threads, queues and barge-in counters;
-- end-of-turn latency (~663 ms p95) and WER on real NOIZEUS audio;
+- end-of-turn latency (~1.03 s p95 from the last speech sample, including the
+  350 ms endpointing window) and WER on real NOIZEUS audio;
 - memory ceilings, admission control and guard behaviour under concurrency;
 - `aivoice setup --non-interactive --skip-llm`, `aivoice upgrade` and
   `aivoice consent list` on a clean `$HOME`.

@@ -189,8 +189,9 @@ python scripts/stress_simulated_mic.py --fetch-noizeus --content-dir content \
 python scripts/stress_simulated_mic.py --mode vad --speed 8 --duration 300
 ```
 
-Measured on 2 vCPU / 4 GB: 821 MB peak, 663 ms end-to-end p95, 72% CPU for a
-real-time call, and WER 0.000 on NOIZEUS street noise at 10 dB. The 4 GB tier
+Measured on 2 vCPU / 4 GB: 821 MB peak, ~1.03 s from the last speech sample to
+first audio (p95, incl. 350 ms endpointing), 72% CPU, and WER 0.000 on NOIZEUS
+street noise at 10 dB; `min_silence_ms: 250` removes 100 ms of it. The 4 GB tier
 caps memory at 2662 MB and admits one call; the guard trips 10% below the
 ceiling so a model load cannot overshoot it. See
 [`docs/SIMULATED_MIC.md`](docs/SIMULATED_MIC.md) for the full results, the

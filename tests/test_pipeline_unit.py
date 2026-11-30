@@ -143,3 +143,73 @@ def test_passthrough_and_translate_modes_are_config_driven() -> None:
     pipe = Pipeline(cfg)
     assert pipe.cfg.runtime.mode == "translate"
     assert pipe.cfg.llm.target_language == "Urdu"
+
+
+def test_skip_path_emits_one_job_per_clause_so_tts_starts_early() -> None:
+    from aivoice.pipeline import TextJob
+
+    pipe = _pipeline()
+    pipe.cfg.llm.enabled = False
+    text = (
+        "The quarterly review is scheduled for Tuesday at four thirty. "
+        "Please bring the corrected figures and the customer contract. "
+        "We will walk through the deployment plan and the rollback steps."
+    )
+    pipe._emit_chunks(TextJob(1, text, 0, 0.0), text, source="skip")
+    chunks = []
+    while not pipe._tts_q.empty():
+        chunks.append(pipe._tts_q.get_nowait().text)
+    assert len(chunks) >= 2, chunks
+    assert chunks[0].endswith("thirty."), chunks[0]
+    assert " ".join(chunks).replace("  ", " ") == text.replace("  ", " ")
+
+
+def test_frame_buffer_is_preallocated_and_preserves_samples() -> None:
+    pipe = _pipeline()
+    audio = np.arange(512 * 5, dtype=np.float32) / 1000.0
+    for i in range(0, len(audio), 512):
+        pipe._push_frame(audio[i : i + 512])
+    assert pipe._frame_fill == len(audio)
+    assert np.array_equal(pipe._frame_buf[: len(audio)], audio)
+    # The buffer is reused, not reallocated per block.
+    assert pipe._frame_buf.size >= 2 * 512
+
+
+def test_passthrough_routes_audio_without_loading_stt_or_tts() -> None:
+    cfg = Config()
+    cfg.runtime.mode = "passthrough"
+    pipe = Pipeline(cfg)
+    loaded: list[str] = []
+    pipe.transcriber.load = lambda: loaded.append("stt")  # type: ignore[method-assign]
+    pipe.synthesizer.load = lambda: loaded.append("tts")  # type: ignore[method-assign]
+    played: list[int] = []
+
+    class _Capture:
+        on_frame = None
+
+        def start(self):
+            return self
+
+        def stop(self) -> None:
+            return None
+
+    class _Player:
+        playing = False
+
+        def play(self, audio, sample_rate, **kwargs):
+            played.append(len(audio))
+
+        def stop(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    capture, player = _Capture(), _Player()
+    pipe.start(capture=capture, player=player)
+    assert capture.on_frame is not None
+    capture.on_frame(np.zeros(512, dtype=np.float32))
+    pipe.stop()
+
+    assert loaded == [], "passthrough must not load STT or TTS"
+    assert played == [512]

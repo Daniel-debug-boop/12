@@ -33,6 +33,26 @@ All notable changes are recorded here. The format follows
   and `--pad-s`, so turn boundaries and thread headroom can be measured on a
   real corpus instead of guessed.
 
+### Changed
+
+- **Clause-level TTS on the fast path.** The transcript is chunked into clauses
+  before synthesis, so Piper starts on clause 1 while later clauses are queued:
+  first audio for a four-sentence paragraph drops from 568 ms to 143 ms of
+  synthesis. The LLM path already streamed this way.
+- **Latency is measured from the last speech sample**, not from the VAD decision
+  at the end of the endpointing window. Turn figures rise by ~250 ms and are now
+  comparable to what a caller experiences; `stt_end_to_done_ms`,
+  `stt_done_to_first_audio_ms` and `first_audio_to_submit_ms` split the turn so a
+  regression is attributable. Tables report p50/p90/p95/p99.
+- **Pre-allocated framing buffer** in the VAD path: no per-frame `concatenate`
+  or slice allocation (1.19 µs → 0.59 µs per 32 ms block).
+- **VAD warmup** at startup alongside whisper, Piper and the denoiser, so the
+  first frame does not pay graph initialisation.
+- **Adaptive endpointing is available but off by default.** It trims 100 ms
+  after steady speech and extends 100 ms on hesitant speech, but on real 8 kHz
+  corpus audio it classified every clip as hesitant (adding 100 ms) and a 150 ms
+  trim clipped a trailing word. `min_silence_ms: 250` is the validated 100 ms win.
+
 ### Fixed
 
 - **The last utterance of a call was dropped on stop.** The VAD flushed the

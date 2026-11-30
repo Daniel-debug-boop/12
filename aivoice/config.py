@@ -94,6 +94,12 @@ class VadConfig:
     # 350 ms keeps short replies snappy without clipping a breath mid-sentence.
     # Push-to-talk ignores this entirely (release finalises instantly).
     min_silence_ms: int = 350
+    # Adaptive endpointing (opt-in): steady, confident speech ends 100 ms
+    # sooner; hesitant speech (frequent VAD dropouts) gets 100 ms more. Measured
+    # on real 8 kHz corpus audio it classified every clip as hesitant, so it
+    # added 100 ms instead of saving any; enable it only after measuring on your
+    # own microphone. `min_silence_ms: 250` is the validated fast setting.
+    adaptive_endpoint: bool = False
     pre_roll_ms: int = 300
     max_utterance_s: float = 20.0
     model_path: str = "models/silero_vad_int8.onnx"

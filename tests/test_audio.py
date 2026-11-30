@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from aivoice.audio.io import WavPlayer, read_wav
 from aivoice.audio.resample import StreamResampler, resample
@@ -126,3 +127,71 @@ def test_wav_player_roundtrip(tmp_path):
     data, got_sr = read_wav(path)
     assert got_sr == sr
     assert abs(len(data) - sr) <= 2
+
+
+class _ScriptedVad:
+    """Deterministic probability source for endpointing tests."""
+
+    def __init__(self, probs: list[float]) -> None:
+        self.probs = probs
+        self.i = 0
+
+    def prob(self, _frame) -> float:
+        value = self.probs[min(self.i, len(self.probs) - 1)]
+        self.i += 1
+        return value
+
+    def reset(self) -> None:
+        pass
+
+
+def _endpoint(probs: list[float], **kwargs):
+    from aivoice.audio.vad import VadSegmenter
+
+    cfg = VadConfig(backend="none", **kwargs)
+    seg = VadSegmenter(cfg, 16000, frame_samples=512)
+    seg.vad = _ScriptedVad(probs)
+    out = []
+    for _ in range(len(probs)):
+        out.extend(seg.feed(np.zeros(512, dtype=np.float32)))
+    out.extend(seg.flush())
+    return out, seg
+
+
+def test_adaptive_endpointing_trims_steady_speech_sooner():
+    speech = [0.95] * 40
+    probs = speech + [0.05] * 40
+    segs, seg = _endpoint(probs, min_silence_ms=350, adaptive_endpoint=True)
+    assert len(segs) == 1
+    assert seg.silence_window_ms == 250  # 350 - 100 on confident, steady speech
+    # 40 speech frames + ~250 ms of tail, not the configured 350 ms.
+    assert segs[0].duration_s < (40 * 512 / 16000) + 0.35
+
+
+def test_adaptive_endpointing_waits_longer_while_speech_is_hesitant():
+    # Dropouts inside the recent window mark the speaker as hesitant.
+    hesitant = [0.95] * 40 + [0.9, 0.1] * 6
+    segs, seg = _endpoint(hesitant + [0.05] * 40, min_silence_ms=350, adaptive_endpoint=True)
+    assert len(segs) == 1
+    assert seg.silence_window_ms == 450  # 350 + 100
+    assert segs[0].duration_s > (40 * 512 / 16000) + 0.45
+
+
+def test_adaptive_endpointing_can_be_disabled():
+    segs, seg = _endpoint(
+        [0.95] * 40 + [0.05] * 40, min_silence_ms=350, adaptive_endpoint=False
+    )
+    assert len(segs) == 1
+    assert seg.silence_window_ms == 350
+
+
+def test_speech_end_excludes_the_endpointing_window():
+    """Latency must be measured from the last speech sample, not the decision."""
+    probs = [0.95] * 40 + [0.05] * 40
+    segs, _ = _endpoint(probs, min_silence_ms=350, adaptive_endpoint=False)
+    assert len(segs) == 1
+    seg = segs[0]
+    assert seg.speech_end_s is not None
+    # The decision comes a whole 350 ms window after the last speech sample.
+    assert seg.end_s - seg.speech_end_s == pytest.approx(0.352, abs=0.02)
+    assert seg.speech_end_s == pytest.approx(40 * 512 / 16000, abs=0.01)
