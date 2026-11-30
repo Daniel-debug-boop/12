@@ -47,6 +47,9 @@ from .text.guard import Action, decide
 log = logging.getLogger(__name__)
 
 FRAME = 512  # 32 ms @ 16 kHz, Silero's required chunk
+# Shutdown marker handed down the stage chain. Workers exit on the marker, not
+# on the stop flag, so an utterance flushed at stop still reaches STT and TTS.
+_END: Any = object()
 
 
 @dataclass
@@ -103,6 +106,11 @@ class Pipeline:
         self._next_id = 0
         self._t0 = time.perf_counter()
         self._frame_buf = np.zeros(0, dtype=np.float32)
+        # Shutdown ordering: a worker may only give up on an empty queue once the
+        # stage before it has finished, otherwise the last utterance is lost.
+        self._vad_done = threading.Event()
+        self._stt_done = threading.Event()
+        self._llm_done = threading.Event()
         self._first_audio_at: dict[int, float] = {}
         self._segmenter: Any = None
         self._fatal: str | None = None
@@ -194,7 +202,6 @@ class Pipeline:
         if getattr(self, "_stopped", False):
             return
         self._stopped = True
-        self._stop.set()
         for src in (self._ptt_socket, self._ptt_stdin, self._ptt_key):
             if src is not None:
                 try:
@@ -206,8 +213,11 @@ class Pipeline:
             self._profiler = None
         if self.capture is not None:
             self.capture.stop()
+        # Only now may the workers wind down: the VAD drains what is queued,
+        # flushes the in-progress utterance and passes the shutdown marker on.
+        self._stop.set()
         for th in self._threads:
-            th.join(timeout=2.0)
+            th.join(timeout=10.0)
         self._threads.clear()
         if self.player is not None:
             self.player.close()
@@ -331,18 +341,28 @@ class Pipeline:
 
     def _vad_worker(self) -> None:
         assert self._segmenter is not None
-        while not self._stop.is_set():
-            try:
-                frame = self._frame_q.get(timeout=0.2)
-            except queue.Empty:
-                continue
-            self._frame_buf = np.concatenate([self._frame_buf, frame])
-            while self._frame_buf.size >= FRAME:
-                chunk, self._frame_buf = self._frame_buf[:FRAME], self._frame_buf[FRAME:]
-                for seg in self._segmenter.feed(chunk):
-                    self._enqueue_utterance(seg)
-        for seg in self._segmenter.flush():
-            self._enqueue_utterance(seg)
+        try:
+            # Keep consuming after stop (the capture has already stopped, so the
+            # queue only drains), then finalise whatever is still being spoken.
+            while True:
+                try:
+                    frame = self._frame_q.get(timeout=0.2)
+                except queue.Empty:
+                    if self._stop.is_set():
+                        break
+                    continue
+                self._frame_buf = np.concatenate([self._frame_buf, frame])
+                while self._frame_buf.size >= FRAME:
+                    chunk, self._frame_buf = self._frame_buf[:FRAME], self._frame_buf[FRAME:]
+                    for seg in self._segmenter.feed(chunk):
+                        self._enqueue_utterance(seg)
+            for seg in self._segmenter.flush():
+                self._enqueue_utterance(seg)
+        finally:
+            # Everything above is queued ahead of this marker, so STT drains it
+            # before shutting down instead of dropping the tail of the call.
+            self._stt_q.put(_END)
+            self._vad_done.set()
 
     def _enqueue_utterance(self, seg: SpeechSegment) -> None:
         if seg.audio.size == 0:
@@ -371,11 +391,15 @@ class Pipeline:
     # STT
     # ------------------------------------------------------------------ #
     def _stt_worker(self) -> None:
-        while not self._stop.is_set():
+        while True:
             try:
-                item = self._stt_q.get(timeout=0.2)
+                item = self._stt_q.get(timeout=0.5)
             except queue.Empty:
+                if self._stop.is_set() and self._vad_done.is_set():
+                    break
                 continue
+            if item is _END:
+                break
             if self._is_stale(item.generation):
                 log.debug("dropping stale utterance %d", item.id)
                 continue
@@ -407,21 +431,27 @@ class Pipeline:
             except ModelMissingError as exc:
                 self._fatal = str(exc)
                 log.error("%s", exc)
-                return
+                break
             except AIVoiceError as exc:
                 log.error("STT stage failed: %s", exc)
             except Exception:
                 log.exception("unexpected STT failure")
+        self._llm_q.put(_END)
+        self._stt_done.set()
 
     # ------------------------------------------------------------------ #
     # LLM
     # ------------------------------------------------------------------ #
     def _llm_worker(self) -> None:
-        while not self._stop.is_set():
+        while True:
             try:
-                job = self._llm_q.get(timeout=0.2)
+                job = self._llm_q.get(timeout=0.5)
             except queue.Empty:
+                if self._stop.is_set() and self._stt_done.is_set():
+                    break
                 continue
+            if job is _END:
+                break
             if self._is_stale(job.generation):
                 continue
             try:
@@ -432,6 +462,8 @@ class Pipeline:
             except Exception:
                 log.exception("unexpected LLM failure")
                 self._emit(job, job.text, source="fallback")
+        self._tts_q.put(_END)
+        self._llm_done.set()
 
     def _process_text(self, job: TextJob) -> None:
         fs = self.cfg.llm.fast_skip
@@ -553,11 +585,15 @@ class Pipeline:
     # TTS
     # ------------------------------------------------------------------ #
     def _tts_worker(self) -> None:
-        while not self._stop.is_set():
+        while True:
             try:
-                job = self._tts_q.get(timeout=0.2)
+                job = self._tts_q.get(timeout=0.5)
             except queue.Empty:
+                if self._stop.is_set() and self._llm_done.is_set():
+                    break
                 continue
+            if job is _END:
+                break
             if self._is_stale(job.generation):
                 continue
             try:

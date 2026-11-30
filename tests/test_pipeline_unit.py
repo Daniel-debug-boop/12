@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from aivoice.audio.io import write_wav
+from aivoice.audio.io import WavPlayer, write_wav
 from aivoice.config import Config
 from aivoice.pipeline import Pipeline
 from aivoice.stages.stt import Transcript
@@ -74,6 +74,57 @@ def test_process_file_rewrites_when_llm_is_enabled(tmp_path: Path) -> None:
 
     assert result.action == "rewrite"
     assert result.output_text.startswith("I have gone")
+
+
+def test_stop_transcribes_the_utterance_still_in_progress(tmp_path: Path) -> None:
+    """The last thing the user said must survive shutdown.
+
+    With ``vad.backend=none`` every frame is speech, so the utterance only ends
+    on flush. That is the shutdown path that used to race: the flushed segment
+    was queued after STT had already exited and was silently dropped.
+    """
+    cfg = Config()
+    cfg.llm.enabled = False
+    cfg.vad.backend = "none"
+    cfg.runtime.print_transcript = False
+    cfg.runtime.auto_profile = False
+    cfg.runtime.status_cue = "none"
+    pipe = Pipeline(cfg)
+    pipe.prepare = lambda *a, **k: pipe  # type: ignore[method-assign]
+    heard: list[int] = []
+
+    def fake_transcribe(audio, sample_rate):
+        heard.append(len(audio))
+        return Transcript("last words")
+
+    pipe.transcriber.transcribe = fake_transcribe  # type: ignore[method-assign]
+    spoken: list[str] = []
+
+    def fake_synthesize(text, **kwargs):
+        spoken.append(text)
+        return np.zeros(1600, dtype=np.float32), 22050
+
+    pipe.synthesizer.synthesize = fake_synthesize  # type: ignore[method-assign]
+
+    class _Capture:
+        def start(self):
+            return self
+
+        def stop(self) -> None:
+            return None
+
+    player = WavPlayer(tmp_path / "out.wav", 24000).start(24000)
+    pipe.start(capture=_Capture(), player=player)
+    audio = (np.random.default_rng(1).standard_normal(16000) * 0.08).astype(np.float32)
+    for i in range(0, len(audio), 512):
+        pipe.feed_frame(audio[i : i + 512])
+    pipe.stop()
+
+    assert heard, "the utterance in progress was dropped at stop"
+    assert heard[0] >= 8000, heard
+    # It must also reach TTS: transcribing the tail but never speaking it left
+    # the e2e latency metric empty and the last turn silent.
+    assert spoken, "the utterance in progress was never spoken"
 
 
 def test_generation_counter_invalidates_stale_work() -> None:
