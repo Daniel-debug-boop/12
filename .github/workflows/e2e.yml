@@ -15,6 +15,12 @@ on:
       max_latency_ms:
         description: "Whole-file pipeline latency budget (ms)"
         default: "20000"
+      max_tts_rtf:
+        description: "TTS paragraph real-time-factor budget (p95)"
+        default: "1.0"
+      max_tts_first_clause_ms:
+        description: "TTS first-clause latency budget (ms, p95)"
+        default: "750"
       ref:
         description: "Branch or SHA to test (default: the default branch)"
         default: ""
@@ -65,6 +71,21 @@ jobs:
         run: python -m aivoice download --accept-model-terms
       - name: Verify the downloads against their published checksums
         run: python -m aivoice doctor --json > doctor.json || true
+      - name: TTS budget gate
+        # Piper must keep up with speech and produce the first clause inside the
+        # turn. Synthesis is measured through the configured backend and opens
+        # no audio device, so this runs on the headless runner; the script exits
+        # 3 (RTF), 5 (first clause) or 4 (backend unavailable) on failure.
+        env:
+          AIVOICE_E2E_MAX_TTS_RTF: ${{ inputs.max_tts_rtf || '1.0' }}
+          AIVOICE_E2E_MAX_TTS_FIRST_MS: ${{ inputs.max_tts_first_clause_ms || '750' }}
+        run: |
+          python scripts/bench_tts.py \
+            --backend piper \
+            --runs 5 \
+            --rtf-budget "$AIVOICE_E2E_MAX_TTS_RTF" \
+            --first-clause-budget-ms "$AIVOICE_E2E_MAX_TTS_FIRST_MS" \
+            --json logs/tts-bench.json
       - name: Real-model end-to-end gate
         env:
           AIVOICE_E2E_MAX_WER: ${{ inputs.max_wer || '0.35' }}
@@ -79,5 +100,6 @@ jobs:
           path: |
             logs/e2e-report.json
             logs/bench.json
+            logs/tts-bench.json
             doctor.json
           if-no-files-found: warn

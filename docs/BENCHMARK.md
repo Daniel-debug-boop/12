@@ -159,7 +159,11 @@ Piper is ~25× faster than real time and never the turn's bottleneck. The
 guardrail matters for Kokoro and command backends, where the same script
 measures near or above RTF 1 on CPUs without VNNI (the earlier 3.4–4.3 s per
 clause figures). Re-run it after changing `tts.backend`, the voice or the
-thread count, and record the result here.
+thread count, and record the result here. The nightly `E2E (real models)` job
+runs the script against the downloaded Piper voice, so a TTS regression fails
+the nightly run instead of waiting for a manual benchmark; `workflow_dispatch`
+exposes `max_tts_rtf` and `max_tts_first_clause_ms` to relax the gate when a
+runner is slower than the target machine.
 
 ## Deliberate non-changes
 

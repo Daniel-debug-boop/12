@@ -22,6 +22,14 @@ def _workflow(name: str) -> dict:
     return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
 
 
+def _runs(workflow: dict, job: str) -> list[str]:
+    return [
+        str(step["run"])
+        for step in workflow["jobs"][job].get("steps", []) or []
+        if isinstance(step, dict) and "run" in step
+    ]
+
+
 def _uses(workflow: dict) -> list[str]:
     found: list[str] = []
     for job in workflow.get("jobs", {}).values():
@@ -65,6 +73,31 @@ def test_the_real_model_suite_never_runs_on_a_pull_request():
     # YAML 1.1 parses the bare key `on` as boolean True.
     triggers = workflow.get("on", workflow.get(True))
     assert set(triggers) == {"schedule", "workflow_dispatch"}
+
+
+def test_pull_request_ci_runs_the_release_preflight_after_building():
+    runs = _runs(_workflow("ci.yml"), "package")
+    build_at = next(i for i, cmd in enumerate(runs) if "python -m build" in cmd)
+    gate_at = next(i for i, cmd in enumerate(runs) if "scripts/verify_release.py" in cmd)
+    assert gate_at > build_at, "the preflight inspects dist/, so it must follow the build"
+    assert "--require-artifacts" in runs[gate_at]
+
+
+def test_nightly_real_model_job_gates_tts_through_the_bench_script():
+    workflow = _workflow("e2e.yml")
+    runs = _runs(workflow, "real-models")
+    gate = next(cmd for cmd in runs if "scripts/bench_tts.py" in cmd)
+    assert "--rtf-budget" in gate
+    assert "--first-clause-budget-ms" in gate
+
+    # A dispatch can relax the budgets, but every budget still has a default.
+    triggers = workflow.get("on", workflow.get(True))
+    inputs = triggers["workflow_dispatch"]["inputs"]
+    for name in ("max_tts_rtf", "max_tts_first_clause_ms"):
+        assert inputs[name].get("default"), name
+
+    upload = workflow["jobs"]["real-models"]["steps"][-1]
+    assert "logs/tts-bench.json" in upload["with"]["path"]
 
 
 def test_macos_packaging_is_exercised():

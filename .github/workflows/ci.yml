@@ -138,6 +138,10 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -U pip build
       - run: python -m build --sdist --wheel
+      - name: Release preflight (metadata, MANIFEST and artifact contents)
+        # Fails on metadata drift, a missing LICENSE/NOTICE or console script,
+        # weights inside the package, or an sdist without config/scripts/docs.
+        run: python scripts/verify_release.py --require-artifacts
       - name: Verify the license files ship in the artifacts
         run: |-
           set -eu

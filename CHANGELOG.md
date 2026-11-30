@@ -41,7 +41,13 @@ All notable changes are recorded here. The format follows
 - **Release preflight** (`scripts/verify_release.py`): checks pyproject
   metadata, license files, console script, `MANIFEST.in` coverage, the absence
   of weights/audio inside the package, and — when `dist/` exists — the wheel and
-  sdist contents (LICENSE/NOTICE, entry point, Requires-Python).
+  sdist contents (LICENSE/NOTICE, entry point, Requires-Python). The `package`
+  job in `ci.yml` runs it with `--require-artifacts` right after the build, so
+  every pull request is gated on it.
+- **TTS latency is a nightly gate**: `e2e.yml` runs `scripts/bench_tts.py`
+  against the downloaded Piper voice before the real-model suite, with
+  `max_tts_rtf` / `max_tts_first_clause_ms` dispatch inputs and the JSON report
+  uploaded next to the WER and latency measurements.
 
 ### Changed
 
