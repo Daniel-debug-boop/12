@@ -137,6 +137,30 @@ workflow input so the record and the gate stay in step. Do not raise a gate to
 make a failing run green without a measured number on this page: an inflated
 budget turns the job into decoration.
 
+## TTS budget guardrail
+
+`scripts/bench_tts.py` times the engine the config will actually load (it opens
+no audio device) and turns the numbers into a gate: exit 3 when the paragraph
+p95 real-time factor exceeds `--rtf-budget` (default 1.0), exit 5 when the first
+clause misses `--first-clause-budget-ms` (default 750), exit 4 when the backend
+is not installed or downloaded.
+
+Measured here on the same 2-vCPU target with the shipped default voice
+(`en_US-joe-medium`), 3 runs, `--backend piper`:
+
+| Measurement | Value |
+|---|---|
+| model load | 320 ms |
+| first clause (17 words) p50 / p95 | 148 ms / 171 ms |
+| paragraph (43 words, 12.56 s audio) p50 / p95 | 487 ms / 492 ms |
+| real-time factor p50 / p95 | 0.039 / 0.039 |
+
+Piper is ~25× faster than real time and never the turn's bottleneck. The
+guardrail matters for Kokoro and command backends, where the same script
+measures near or above RTF 1 on CPUs without VNNI (the earlier 3.4–4.3 s per
+clause figures). Re-run it after changing `tts.backend`, the voice or the
+thread count, and record the result here.
+
 ## Deliberate non-changes
 
 These were reviewed against the measured numbers and left alone. They are listed

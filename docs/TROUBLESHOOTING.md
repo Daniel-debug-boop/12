@@ -16,7 +16,7 @@ server.
 **macOS.** Capture and playback work via PortAudio/CoreAudio out of the box
 (`aivoice run`, `aivoice once`, `aivoice say`). What does *not* exist natively
 is the virtual microphone — macOS has no equivalent of a PulseAudio null-sink.
-You need a virtual audio device, e.g. **[BlackHole](https://salesmanthago.com/blackhole/)**
+You need a virtual audio device, e.g. **[BlackHole](https://existential.audio/blackhole/)**
 (or a third-party loopback): install it, then point the output at its device:
 
 ```bash
@@ -265,6 +265,15 @@ the real-world limit on this hardware.
 TTS used to be the second-biggest bottleneck after the LLM. Piper medium is the
 default and runs at RTF ~0.1 (a clause in ~0.4 s); Kokoro fp32 is RTF ~1.1 and
 Kokoro int8 is RTF ~2.2 on CPUs without VNNI.
+
+Check your own backend before blaming the config — the script loads the engine
+the config will use, needs no audio device, and exits non-zero when it cannot
+keep up:
+
+```bash
+python scripts/bench_tts.py --backend piper --runs 5
+python scripts/bench_tts.py --backend kokoro --rtf-budget 1.0 --json logs/tts.json
+```
 
 **Fixes:**
 

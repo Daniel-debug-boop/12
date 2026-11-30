@@ -53,6 +53,31 @@ def test_rewrite_token_budget_scales_with_the_input():
     assert token_budget_for("", 32) == 8
 
 
+def test_repeated_tail_only_flags_a_real_loop():
+    from aivoice.stages.llm import repeated_tail
+
+    assert repeated_tail("the meeting is at noon " * 3)
+    assert not repeated_tail("very very very good")
+    assert not repeated_tail("we can do that, and then we can do more")
+
+
+def test_stream_stops_generation_when_the_model_loops():
+    from aivoice.config import LlmConfig
+    from aivoice.stages import llm as llm_mod
+
+    class _Looping:
+        def create_chat_completion(self, messages, **params):
+            for _ in range(40):
+                yield {"choices": [{"delta": {"content": " and then we can"}}]}
+
+    rw = llm_mod.Rewriter(LlmConfig())
+    rw._llm = _Looping()
+    pieces = list(rw.stream("do a thing"))
+    text = "".join(pieces)
+    assert len(pieces) < 10
+    assert text.count("and then we can") < 4
+
+
 def test_budget_helper_leaves_translation_and_explicit_caps_alone(monkeypatch):
     from aivoice.config import LlmConfig
     from aivoice.stages import llm as llm_mod

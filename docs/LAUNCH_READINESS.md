@@ -39,6 +39,11 @@ support cost.
 - **Every action is SHA-pinned** in all three workflows, with
   `.github/dependabot.yml` keeping the pins current. `tests/test_workflows.py`
   fails if a workflow references a floating tag.
+- **The artifacts are checked before they are announced.**
+  `scripts/verify_release.py --require-artifacts` fails on metadata drift, a
+  missing LICENSE/NOTICE, an absent console script, weights inside the package,
+  or an sdist without `config/`, `scripts/` and `docs/`. Covered by
+  `tests/test_release_preflight.py`.
 - **A container image is published** to `ghcr.io/<owner>/aivoice` on `main`
   (`.github/workflows/ci.yml`, `image` job), with the same licensing header as
   the Dockerfile.

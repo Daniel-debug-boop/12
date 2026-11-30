@@ -24,8 +24,13 @@ from ..errors import ConfigError
 
 log = logging.getLogger(__name__)
 
-_MASK_RE = re.compile(r"\[\[\s*([TP])(\d+)\s*\]\]")
-_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9'’._-]*")
+# Small models reproduce ``[[T0]]`` loosely (``[T0]``, ``[[T 0]]``, ``[[t0]``).
+# Accepting the variants keeps a name or price from being spoken as a placeholder.
+_MASK_RE = re.compile(r"\[\[?\s*([TP])\s*(\d+)\s*\]?\]?", re.IGNORECASE)
+_TOKEN_RE = re.compile(r"[^\W_]+(?:['’._-][^\W_]+)*", re.UNICODE)
+# Scripts written without spaces (CJK, kana, hangul) have no word boundary to
+# anchor a term on, so those terms are matched without lookarounds.
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]")
 _WORD_RE = re.compile(r"\S+")
 _FILLER_WORDS = {"um", "umm", "uh", "uhh", "erm", "hmm", "mm", "mhm", "ah", "eh"}
 
@@ -58,7 +63,17 @@ class Masked:
 
 
 def _norm(s: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+    # Unicode-aware: ``Müller`` and ``Muller`` stay comparable, and a Devanagari
+    # or Cyrillic term is not normalised down to an empty string.
+    return re.sub(r"[\W_]+", " ", s.lower()).strip()
+
+
+def _form_pattern(form: str) -> str:
+    """Pattern for one glossary form, without a boundary when its script has none."""
+    esc = re.escape(form)
+    if _CJK_RE.search(form[:1]) or _CJK_RE.search(form[-1:]):
+        return esc
+    return rf"(?<![\w]){esc}(?![\w])"
 
 
 class Glossary:
@@ -85,8 +100,10 @@ class Glossary:
         self._forms = forms
         self._mask_re: re.Pattern[str] | None = None
         if forms:
-            alts = "|".join(re.escape(f) for f, _ in forms)
-            self._mask_re = re.compile(rf"(?<![\w])(?:{alts})(?![\w])", re.IGNORECASE)
+            # Each form carries its own boundaries; a shared prefix/suffix would
+            # break the space-less scripts that cannot use a lookaround.
+            alts = "|".join(_form_pattern(f) for f, _ in forms)
+            self._mask_re = re.compile(rf"(?:{alts})", re.IGNORECASE)
         self._case_sensitive = {t.canonical: t.case_sensitive for t in self.terms}
 
     # ------------------------------------------------------------------ #
@@ -154,7 +171,7 @@ class Glossary:
                 if form == term.canonical:
                     continue
                 flags = 0 if term.case_sensitive else re.IGNORECASE
-                pat = re.compile(rf"(?<![\w]){re.escape(form)}(?![\w])", flags)
+                pat = re.compile(_form_pattern(form), flags)
                 for m in pat.finditer(text):
                     if m.group(0) == term.canonical:
                         continue
@@ -244,13 +261,26 @@ class Glossary:
         return Masked(out, mapping, patterns)
 
     def restore(self, text: str, masked: Masked) -> tuple[str, bool]:
-        """Put canonical text back. Returns (text, all_masks_recovered)."""
+        """Put canonical text back. Returns (text, all_masks_recovered).
+
+        Mask variants are accepted and full-width brackets are normalised. A
+        mask the model invented (not in the mapping) is removed instead of
+        being spoken aloud as ``[[T3]]``; it cannot stand for a source fact, so
+        it does not count as fact loss.
+        """
         if not masked.mapping and not masked.patterns:
             return text, True
+        normalized = (
+            text.replace("［", "[")
+            .replace("］", "]")
+            .replace("【", "[")
+            .replace("】", "]")
+        )
         seen: set[str] = set()
+        unknown: set[str] = set()
 
         def repl(m: re.Match) -> str:
-            kind, idx = m.group(1), m.group(2)
+            kind, idx = m.group(1).upper(), m.group(2)
             key = f"[[{kind}{idx}]]"
             if key in masked.mapping:
                 seen.add(key)
@@ -258,14 +288,21 @@ class Glossary:
             if key in masked.patterns:
                 seen.add(key)
                 return masked.patterns[key]
-            return m.group(0)
+            unknown.add(key)
+            return ""
 
-        out = _MASK_RE.sub(repl, text)
+        out = _MASK_RE.sub(repl, normalized)
+        if unknown:
+            log.warning(
+                "LLM invented %d unknown mask(s) %s; removed them",
+                len(unknown),
+                sorted(unknown),
+            )
         expected = set(masked.mapping) | set(masked.patterns)
         missing = expected - seen
         if missing:
             log.warning("LLM dropped %d protected token(s): %s", len(missing), sorted(missing))
-        return out, not missing
+        return re.sub(r"[ \t]{2,}", " ", out), not missing
 
     def apply_llm_output(self, original: str, llm_output: str, masked: Masked, *, strict: bool = True) -> str:
         """Restore masks; if the model lost a fact, fall back to the original."""

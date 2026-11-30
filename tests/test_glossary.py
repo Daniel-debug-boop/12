@@ -74,6 +74,49 @@ def test_llm_can_reorder_masks():
     assert "Ayesha Khan" in out and "Kubernetes" in out
 
 
+def test_restore_accepts_loose_mask_spellings():
+    """A 1B model rewrites masks; the fact must still come back."""
+    import re
+
+    g = _g()
+    masked = g.protect("Kubernetes costs INR 5000")
+    loose = re.sub(
+        r"\[\[([TP])(\d+)\]\]",
+        lambda m: f"[[{m.group(1).lower()} {m.group(2)}]]",
+        masked.text,
+    )
+    restored, lossless = g.restore(loose, masked)
+    assert lossless
+    assert "[[" not in restored
+    assert "Kubernetes" in restored and "INR 5000" in restored
+
+
+def test_restore_normalises_fullwidth_brackets():
+    g = _g()
+    masked = g.protect("Ayesha Khan approved it")
+    fullwidth = masked.text.replace("[[", "【").replace("]]", "】")
+    restored, lossless = g.restore(fullwidth, masked)
+    assert lossless and "Ayesha Khan" in restored
+
+
+def test_invented_mask_is_removed_not_spoken():
+    g = _g()
+    masked = g.protect("Kubernetes is ready")
+    out, lossless = g.restore(f"{masked.text} and [[T9]] too", masked)
+    assert lossless  # T9 stands for no source fact
+    assert "[[" not in out and "T9" not in out
+    assert "Kubernetes" in out
+
+
+def test_cjk_term_is_masked_inside_unspaced_text():
+    g = Glossary([Term("東京")])
+    masked = g.protect("東京で会議をします")
+    assert "東京" not in masked.text
+    key = next(iter(masked.mapping))
+    out = g.apply_llm_output("東京で会議をします", f"会議は{key}です", masked)
+    assert "会議は東京です" == out
+
+
 def test_empty_glossary_is_inert():
     g = Glossary()
     text, fixes = g.correct_transcript("anything at all")

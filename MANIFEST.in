@@ -18,7 +18,7 @@ include docker-entrypoint.sh
 include .gitignore
 recursive-include config *.yaml *.json
 recursive-include legal *.md
-recursive-include scripts *.sh
+recursive-include scripts *.sh *.py
 recursive-include tests *.py
 recursive-include examples *.py
 recursive-include docs *.md

@@ -434,6 +434,8 @@ scripts/
 ├── install_system.sh    # one-shot installer
 ├── virtual_mic.sh       # sink + remap source + systemd unit
 ├── release.sh           # build sdist + wheel + SHA256SUMS
+├── verify_release.py    # packaging preflight for the source tree and artifacts
+├── bench_tts.py         # TTS latency/RTF gate for the configured backend
 └── run.sh               # convenience launcher
 examples/
 └── cloner_openvoice2.py # zero-shot TTS backend for tts.backend: command
@@ -472,6 +474,7 @@ the data root on first run.
 ```bash
 # 1) Wheel / sdist
 ./scripts/release.sh                 # -> dist/aivoice-<ver>.{whl,tar.gz} + SHA256SUMS
+python scripts/verify_release.py --require-artifacts   # metadata + artifact preflight
 pip install "dist/aivoice-*.whl[piper]"   # or install -r requirements-piper.txt afterwards
 AIVOICE_ROOT=/home/me/voice aivoice download
 aivoice run --profile fast_call

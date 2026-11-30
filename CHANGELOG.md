@@ -33,6 +33,16 @@ All notable changes are recorded here. The format follows
   and `--pad-s`, so turn boundaries and thread headroom can be measured on a
   real corpus instead of guessed.
 
+- **TTS budget gate** (`scripts/bench_tts.py`): times the configured backend
+  without opening an audio device and exits 3 (RTF), 5 (first clause) or 4
+  (backend unavailable). Piper measures RTF 0.039 and a 148 ms first clause
+  here, so Kokoro/command backends can be judged against a number instead of a
+  feeling. Documented in `docs/BENCHMARK.md`.
+- **Release preflight** (`scripts/verify_release.py`): checks pyproject
+  metadata, license files, console script, `MANIFEST.in` coverage, the absence
+  of weights/audio inside the package, and — when `dist/` exists — the wheel and
+  sdist contents (LICENSE/NOTICE, entry point, Requires-Python).
+
 ### Changed
 
 - **Clause-level TTS on the fast path.** The transcript is chunked into clauses
@@ -61,6 +71,16 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- **Glossary masks survive an imperfect model.** `restore` now accepts the
+  spellings a 1B model actually emits (`[T0]`, `[[T 0]]`, `[[t0]]`, full-width
+  brackets) and removes a mask it never issued instead of speaking `[[T9]]`
+  aloud. Terms in scripts without spaces (CJK/kana/hangul) are masked without a
+  word boundary, and `_norm` keeps non-Latin text instead of erasing it.
+- **A looping rewrite is stopped early.** A repeated 8+ character unit three
+  times in a row ends generation before the token budget is spent on text that
+  would be rejected anyway.
+- **macOS virtual-device link** in `docs/TROUBLESHOOTING.md` pointed at a domain
+  that does not serve BlackHole.
 - **`first_audio_to_submit_ms` was recorded once per clause.** A multi-clause
   turn produced several samples for one submit, skewing its p95; it is now
   recorded for the first clause only.

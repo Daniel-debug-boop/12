@@ -24,6 +24,12 @@ log = logging.getLogger(__name__)
 _FEWSHOT = ""  # kept for backwards compatibility with older configs
 _WORD_RE = re.compile(r"[^\W_]+(?:['’][^\W_]+)?", re.UNICODE)
 _MIN_REWRITE_COVERAGE = 0.78
+# A 1B model that loses the plot loops until it hits `max_tokens`: at ~13 tok/s
+# that is seconds of pure wait for text that will be rejected anyway.
+_REPEAT_MIN_UNIT = 8
+_REPEAT_TIMES = 3
+_REPEAT_CHECK_AFTER = 40
+_REPEAT_MAX_UNIT = 64
 
 
 def clean_llm_text(text: str) -> str:
@@ -60,6 +66,22 @@ def token_budget_for(text: str, cap: int) -> int:
     """
     words = len(_WORD_RE.findall(text))
     return max(8, min(int(cap), 3 * words + 8))
+
+
+def repeated_tail(text: str) -> bool:
+    """True when the end of ``text`` is a short unit repeated back to back.
+
+    Only units of at least 8 characters repeated three times count, so normal
+    emphasis ("very, very, very") is left alone and the first stray repetition
+    does not truncate a real answer.
+    """
+    for unit_len in range(_REPEAT_MIN_UNIT, _REPEAT_MAX_UNIT + 1):
+        if len(text) < unit_len * _REPEAT_TIMES:
+            return False
+        unit = text[-unit_len:]
+        if text.endswith(unit * _REPEAT_TIMES):
+            return True
+    return False
 
 
 def _trim_runaway(output: str, source: str) -> str:
@@ -189,6 +211,7 @@ class Rewriter:
             iterator = self._llm.create_completion(prompt=self._gemma_prompt(messages), **params)
 
         produced = 0
+        recent = ""
         try:
             for chunk in iterator:
                 if should_stop is not None and should_stop():
@@ -202,6 +225,12 @@ class Rewriter:
                 piece = delta.get("content") or choice.get("text") or ""
                 if piece:
                     produced += 1
+                    prospective = recent + piece
+                    # Check before yielding so the repeated tail is not spoken.
+                    if len(prospective) >= _REPEAT_CHECK_AFTER and repeated_tail(prospective):
+                        log.warning("LLM output started looping; stopping generation early")
+                        break
+                    recent = prospective[-512:]
                     yield piece
                 if choice.get("finish_reason"):
                     break
@@ -230,6 +259,7 @@ class Rewriter:
 __all__ = [
     "Rewriter",
     "clean_llm_text",
+    "repeated_tail",
     "rewrite_preserves_content",
     "token_budget_for",
 ]
