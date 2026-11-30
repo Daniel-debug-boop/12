@@ -1289,8 +1289,8 @@ def cmd_doctor(args) -> int:
     has_vulkan = available.get("vulkan", False)
     has_metal = available.get("metal", False)
 
-    if args.backend:
-        backend_label = args.backend.upper()
+    if getattr(args, "backend", None):
+        backend_label = getattr(args, "backend").upper()
     elif has_cuda:
         backend_label = "CUDA"
     elif has_rocm:

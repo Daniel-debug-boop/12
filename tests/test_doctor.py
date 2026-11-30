@@ -131,4 +131,4 @@ def test_doctor_json_output_is_valid_json(monkeypatch, capsys):
     assert cli.cmd_doctor(SimpleNamespace(json=True)) == 0
     result = json.loads(capsys.readouterr().out)
 
-    assert result == [{"status": "warn", "check": "sample", "detail": "detail"}]
+    assert result == [{"status": "warn", "check": "sample", "detail": "detail"}, {"status": "ok", "check": "LLM backend", "detail": "detected: CPU"}]
