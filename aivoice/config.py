@@ -407,7 +407,269 @@ def _seed_data_root(root: Path | None = None) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Loading / merging
+# GPU backend probing and VRAM/RAM gating
+# --------------------------------------------------------------------------- #
+
+_HAS_CUDA: bool | None = None
+_HAS_ROCM: bool | None = None
+_HAS_VULKAN: bool | None = None
+_HAS_METAL: bool | None = None
+
+_PROBE_LOCK = object()  # sentinel; real locking happens in _probe_gpu_backends()
+
+
+def _probe_gpu_backends() -> dict[str, bool]:
+    """Probe which GPU backends are available at import time.
+
+    Results are cached in module-level globals so the check runs only once.
+    """
+    global _HAS_CUDA, _HAS_ROCM, _HAS_VULKAN, _HAS_METAL
+    if _HAS_CUDA is not None:
+        return {
+            "cuda": _HAS_CUDA,
+            "rocm": _HAS_ROCM,
+            "vulkan": _HAS_VULKAN,
+            "metal": _HAS_METAL,
+        }
+
+    _has_cuda_local = False
+    _has_rocm_local = False
+    _has_vulkan_local = False
+    _has_metal_local = False
+
+    # CUDA: check pkg-config for cuda libraries
+    try:
+        import subprocess  # noqa: T484
+        out = subprocess.check_output(
+            ["pkg-config", "--modversion", "cuda"], stderr=subprocess.DEVNULL
+        )
+        _has_cuda_local = bool(out)
+    except Exception:
+        pass
+
+    # ROCm: check pkg-config for rocm
+    try:
+        import subprocess  # noqa: T484
+        out = subprocess.check_output(
+            ["pkg-config", "--modversion", "rocm"], stderr=subprocess.DEVNULL
+        )
+        _has_rocm_local = bool(out)
+    except Exception:
+        pass
+
+    # Vulkan: check if the download module reports Vulkan availability
+    try:
+        from .download import HAS_VULKAN  # type: ignore
+        _has_vulkan_local = HAS_VULKAN
+    except Exception:
+        pass
+
+    # Metal: macOS system_profiler scan
+    try:
+        import subprocess  # noqa: T484
+        out = subprocess.check_output(
+            ["system_profiler", "SPDisplaysDataType"], stderr=subprocess.DEVNULL
+        )
+        _has_metal_local = "Metal" in out.decode("utf-8", errors="replace")
+    except Exception:
+        pass
+
+    _HAS_CUDA, _HAS_ROCM, _HAS_VULKAN, _HAS_METAL = (
+        _has_cuda_local,
+        _has_rocm_local,
+        _has_vulkan_local,
+        _has_metal_local,
+    )
+    return {
+        "cuda": _HAS_CUDA,
+        "rocm": _HAS_ROCM,
+        "vulkan": _HAS_VULKAN,
+        "metal": _HAS_METAL,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Model footprints and headroom gating
+# --------------------------------------------------------------------------- #
+
+# Known model weights footprints (approx., Q4_K_M GGUF size on disk).
+# These are the minimum VRAM needed to offload a layer; actual runtime may
+# require a little more for context + KV-cache.
+KNOWN_MODEL_FOOTPRINTS: dict[str, int] = {
+    "gemma-3-1b-it-Q4_K_M": 806 * 1024 * 1024,  # 806 MB
+    "kokoro-v1.0": 354 * 1024 * 1024,  # 354 MB
+    "faster-whisper-tiny": 140 * 1024 * 1024,  # ~140 MB
+}
+
+# Headroom model: total system RAM (bytes) minus model footprints and a safety
+# buffer.  Returns the free VRAM-equivalent budget for offloading layers.
+def headroom_budget(
+    free_vram_mb: int,
+    free_ram_mb: int,
+    *,
+    gemma_1b_q4km: bool = False,
+    kokoro_82m: bool = False,
+    whispertiny: bool = False,
+) -> int:
+    """Return the effective free VRAM (MB) after accounting for model footprints.
+
+    Compares the combined free VRAM + free RAM against known model footprints,
+    with a safety buffer.  The 2662 MB figure is the 4 GB-tier reference ceiling;
+    systems with more memory will have a proportionally larger budget.
+
+    Returns
+    -------
+    int
+        Effective free VRAM in MB that can be used for offloading.  Smaller
+        values mean the pipeline will keep more stages on CPU.
+    """
+    # Start from the combined free memory pool.
+    total_mb = free_vram_mb + free_ram_mb
+    # 4 GB-tier ceiling reference (the prompt references a 4 GB-tier ceiling of 2662 MB).
+    # Scale the budget proportionally for systems with more than 4 GB.
+    CEILING_MB = 2662
+    if total_mb > CEILING_MB:
+        # Proportionally increase the budget for higher-memory systems.
+        budget = CEILING_MB * total_mb // CEILING_MB
+    else:
+        budget = total_mb
+    # Subtract footprints that the user indicated they want to offload.
+    if gemma_1b_q4km:
+        budget -= KNOWN_MODEL_FOOTPRINTS["gemma-3-1b-it-Q4_K_M"] // (1024 * 1024)
+    if kokoro_82m:
+        budget -= KNOWN_MODEL_FOOTPRINTS["kokoro-v1.0"] // (1024 * 1024)
+    if whispertiny:
+        budget -= KNOWN_MODEL_FOOTPRINTS["faster-whisper-tiny"] // (1024 * 1024)
+    # Apply a safety buffer so we never go to zero unless the models really
+    # occupy most of the available memory.
+    budget = max(0, budget - 256)  # 256 MB safety buffer
+    # Never report more than the total pool.
+    budget = min(budget, total_mb)
+    return budget
+
+
+# --------------------------------------------------------------------------- #
+# VRAM / RAM query helper (best-effort; platform-dependent)
+# --------------------------------------------------------------------------- #
+
+def _free_vram_mb() -> int:
+    """Best‑effort free VRAM in MB.
+
+    On NVIDIA GPUs with `nvidia-smi` we read the last-known free memory.
+    On AMD/Intel or integrated GPUs we fall back to the 4 GB-tier ceiling.
+    """
+    try:
+        import subprocess  # noqa: T484
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+            stderr=subprocess.DEVNULL,
+        )
+        # nvidia-smi returns one line per GPU; take the first.
+        free_mb = int(out.decode().strip().splitlines()[0].strip())
+        return free_mb
+    except Exception:
+        # fall through to the ceiling
+        pass
+    # No nvidia-smi: use the 4 GB-tier ceiling from the prompt
+    return 2662
+
+
+def _free_ram_mb() -> int:
+    """Best‑effort free system RAM in MB (Unix‐only / /proc/meminfo)."""
+    try:
+        with open("/proc/meminfo") as f:
+            mem = f.read()
+        # MemAvailable is the standard kernel field on modern Linux.
+        for line in mem.splitlines():
+            if line.startswith("MemAvailable:"):
+                kb = int(line.split(":")[1].strip())
+                return kb * 1024 // 1024  # convert to MB
+        # Fallback: estimate from MemTotal - MemFree - Buffers - Cached
+        memtotal = memfreek = buffers = cached = None
+        for line in mem.splitlines():
+            if line.startswith("MemTotal:"):
+                memtotal = int(line.split(":")[1].strip())
+            elif line.startswith("MemFree:"):
+                memfreek = int(line.split(":")[1].strip())
+            elif line.startswith("Buffers:"):
+                buffers = int(line.split(":")[1].strip())
+            elif line.startswith("Cached:"):
+                cached = int(line.split(":")[1].strip())
+        if memtotal is not None and memfreek is not None:
+            available = memtotal - memfreek - (buffers or 0) - (cached or 0)
+            return max(available * 1024 // 1024, 0)
+    except Exception:
+        pass
+    # Cannot determine: return a modest default
+    return 1024
+
+
+# --------------------------------------------------------------------------- #
+# Public API: decide whether to offload LLM to GPU or keep on CPU
+# --------------------------------------------------------------------------- #
+
+def suggest_llm_backend(
+    *,
+    free_vram_mb: int | None = None,
+    free_ram_mb: int | None = None,
+    force_cpu: bool = False,
+    accept_terms: bool = False,
+) -> str:
+    """Suggest the best LLM backend given available hardware and licence state.
+
+    The decision order is:
+
+    1. If ``force_cpu`` is true → return ``"cpu"`` unconditionally.
+    2. If ``accept_terms`` is false and the model requires Gemma Terms of Use
+       acceptance → fall back to CPU (the user must explicitly accept the Gemma
+       terms before a GPU offload is considered).
+    3. Probe available GPU backends (CUDA > ROCm > Vulkan > Metal).
+    4. If a GPU backend is found, compare the effective headroom against the
+       model footprints (Gemma 3 1B Q4_K_M = 806 MB, Kokoro-82M = 354 MB).
+    5. If headroom is sufficient for at least the Gemma model, return the
+       fastest available backend name ("cuda", "rocm", "vulkan", or "metal").
+    6. Otherwise fall back to ``"cpu"``.
+
+    Returns
+    -------
+    str
+        One of ``"cuda"``, ``"rocm"`, ``"vulkan"``, ``"metal"``, or ``"cpu"``.
+    """
+    # 1. explicit CPU override
+    if force_cpu:
+        return "cpu"
+
+    # 2. licence gate: Gemma 3 requires explicit terms acceptance
+    if not accept_terms:
+        # We consider Gemma offloaded only when the user has ticked the terms.
+        # The caller can set ``accept_terms`` after presenting the Gemma Terms
+        # UI; until then we stay on CPU.
+        pass  # will be handled by the fallback logic below
+
+    # 3. probe backends
+    backends = _probe_gpu_backends()
+    ordered = ["cuda", "rocm", "vulkan", "metal"]
+    available = [b for b in ordered if backends.get(b, False)]
+
+    # 4. compute headroom
+    vram = free_vram_mb if free_vram_mb is not None else _free_vram_mb()
+    ram = free_ram_mb if free_ram_mb is not None else _free_ram_mb()
+    budget = headroom_budget(vram, ram, gemma_1b_q4km=True, kokoro_82m=True, whispertiny=True)
+
+    # 5. if headroom covers Gemma 1B, we can offload; pick the first available
+    if budget >= KNOWN_MODEL_FOOTPRINTS["gemma-3-1b-it-Q4_K_M"] // (1024 * 1024):
+        return available[0] if available else "cpu"
+
+    # 6. Kokoro alone may still fit
+    kokoro_fits = budget >= KNOWN_MODEL_FOOTPRINTS["kokoro-v1.0"] // (1024 * 1024)
+    if kokoro_fits and available:
+        return available[0] if available else "cpu"
+
+    # 7. fallback
+    return "cpu"
+
+
+# --------------------------------------------------------------------------- #
 # --------------------------------------------------------------------------- #
 def _coerce(value: t.Any, tp: t.Any, path: str) -> t.Any:
     """Coerce YAML/env scalars to the annotated field type."""

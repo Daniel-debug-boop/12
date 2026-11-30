@@ -5,9 +5,9 @@ export const STAGES = [
     tag: "Spectral gate",
     latency: "~1 ms",
     output: "Clean 16 kHz speech",
-    color: "#22d3ee",
+    color: "#0b5c43",
     detail:
-      "A numpy spectral gate removes fan, hiss and room tone before any model hears the audio. It costs about a millisecond, runs on the CPU and keeps the words intact.",
+      "A numpy spectral gate removes fan, hiss and room tone before any model hears the audio. It costs about a millisecond and keeps the words intact.",
   },
   {
     id: "transcribe",
@@ -15,7 +15,7 @@ export const STAGES = [
     tag: "faster-whisper tiny · INT8",
     latency: "p50 1.2 s",
     output: "Raw transcript",
-    color: "#38bdf8",
+    color: "#083d2a",
     detail:
       "Whisper tiny transcribes with beam 1 and a prompt biased toward your glossary, so the decoder already leans toward the names, products and acronyms your team actually uses.",
   },
@@ -25,19 +25,19 @@ export const STAGES = [
     tag: "Fast-skip decision",
     latency: "~5 ms",
     output: "Fillers dropped · short replies skip the LLM",
-    color: "#a3e635",
+    color: "#8a6b2f",
     detail:
-      "A 5 ms decision drops filler and lets short, already-correct replies go straight to speech. The expensive language model only runs when a turn actually needs rewriting or translation.",
+      "A 5 ms decision drops filler and lets short, already-correct replies go straight to speech. The language model only runs when a turn needs rewriting or translation.",
   },
   {
     id: "glossary",
-    name: "Glossary + LLM",
-    tag: "Repair · mask · rewrite",
+    name: "Rewrite",
+    tag: "Repair · mask · LLM",
     latency: "p50 1.8 s",
     output: "Checked rewrite or translation",
-    color: "#a78bfa",
+    color: "#a4492a",
     detail:
-      "Near-miss spellings are repaired, then names, prices and times are masked as tokens before Gemma 3 1B sees the text. If the model drops a mask, the rewrite is rejected and the corrected transcript is spoken instead.",
+      "Near-miss spellings are repaired, then names, prices and times are masked before Gemma 3 1B sees the text. If the model drops a mask, the rewrite is rejected and the corrected transcript is spoken instead.",
   },
   {
     id: "speak",
@@ -45,7 +45,7 @@ export const STAGES = [
     tag: "Piper medium · clause by clause",
     latency: "148 ms first clause",
     output: "AI_Clean_Mic virtual microphone",
-    color: "#34d399",
+    color: "#b08900",
     detail:
       "Piper synthesizes the first clause first and streams the rest, so the call hears you begin while the sentence is still being produced. Output lands on a virtual microphone any app can select.",
   },

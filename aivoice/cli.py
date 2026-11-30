@@ -76,6 +76,11 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--auto-profile", action="store_true", help="switch profile from the active window")
     r.add_argument("--profile", default=None, help="force a latency profile")
     r.add_argument("--no-cue", action="store_true", help="disable the status line/toast")
+    r.add_argument(
+        "--backend",
+        default=None,
+        help="LLM backend: cuda|rocm|vulkan|metal|cpu (auto-detected if not set)",
+    )
 
     ib = sub.add_parser("inbound", parents=[common], help="translate the other person's voice")
     ib.add_argument("--input", default=None, help="monitor/source name (default: default sink monitor)")
@@ -108,6 +113,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     d = sub.add_parser("doctor", parents=[common], help="check environment, models and audio")
     d.add_argument("--json", action="store_true")
+    d.add_argument(
+        "--backend",
+        default=None,
+        help="force LLM backend (cuda|rocm|vulkan|metal|cpu); auto-detected if not set",
+    )
 
     sub.add_parser("devices", parents=[common], help="list audio devices")
 
@@ -330,6 +340,12 @@ def cmd_run(args) -> int:
         apply_profile(cfg, args.profile)
     if args.no_cue:
         cfg.runtime.status_cue = "none"
+    if args.backend:
+        # Explicit backend override; must be a valid backend name.
+        if args.backend not in ("cuda", "rocm", "vulkan", "metal", "cpu"):
+            print(f"error: --backend must be one of cuda, rocm, vulkan, metal, cpu", file=sys.stderr)
+            return 2
+        cfg.llm.backend = args.backend
     cfg.validate()
     from .pipeline import Pipeline
 
@@ -1257,6 +1273,47 @@ def _doctor_checks(cfg: Config) -> list[tuple[str, str, str]]:
 def cmd_doctor(args) -> int:
     cfg = _cfg(args)
     rows = _doctor_checks(cfg)
+    # Add backend detection row
+    from aivoice.config import (
+        suggest_llm_backend,
+        _probe_gpu_backends,
+        KNOWN_MODEL_FOOTPRINTS,
+        headroom_budget,
+        _free_vram_mb,
+        _free_ram_mb,
+    )
+
+    available = _probe_gpu_backends()
+    has_cuda = available.get("cuda", False)
+    has_rocm = available.get("rocm", False)
+    has_vulkan = available.get("vulkan", False)
+    has_metal = available.get("metal", False)
+
+    if args.backend:
+        backend_label = args.backend.upper()
+    elif has_cuda:
+        backend_label = "CUDA"
+    elif has_rocm:
+        backend_label = "ROCm"
+    elif has_vulkan:
+        backend_label = "Vulkan"
+    elif has_metal:
+        backend_label = "Metal"
+    else:
+        # No GPU; suggest the optimal CPU path based on headroom
+        vram = _free_vram_mb()
+        ram = _free_ram_mb()
+        budget = headroom_budget(vram, ram, gemma_1b_q4km=True, kokoro_82m=True, whispertiny=True)
+        suggested = suggest_llm_backend(free_vram_mb=vram, free_ram_mb=ram, accept_terms=True)
+        backend_label = suggested.upper() if suggested != "cpu" else "CPU"
+
+    rows.append(
+        _check(
+            "LLM backend",
+            True,
+            f"detected: {backend_label}",
+        )
+    )
     if args.json:
         print(json.dumps([{"status": s, "check": c, "detail": d} for s, c, d in rows], indent=2))
     else:
