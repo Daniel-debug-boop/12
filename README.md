@@ -177,19 +177,24 @@ aivoice support            # redacted diagnostics bundle for a support ticket
 
 ### Simulated microphone (no sound card)
 
-Run the real VAD → denoise → STT → TTS threads from a WAV or the NOIZEUS
-corpus, with a memory guard, on CI or a container:
+Run the real VAD → denoise → STT → TTS threads against a WAV or the real
+NOIZEUS corpus, with hardware-tiered memory ceilings and per-stream admission,
+on CI or a container:
 
 ```bash
-# drop a NOIZEUS archive (or any .wav) into /content, then:
-python scripts/stress_simulated_mic.py --mode full --speed 1
+# fetch the corpus (free for non-commercial research) and score one sentence:
+python scripts/stress_simulated_mic.py --fetch-noizeus --content-dir content \
+    --mode full --pad-s 0.8 --sentence sp26
 # or synthesise 120 s of cadence offline, no download, and load it 8x faster:
 python scripts/stress_simulated_mic.py --mode vad --speed 8 --duration 300
 ```
 
-Measured on 2 vCPU / 4 GB: 890 MB peak, 0.83 s end-to-end p95, 70% CPU for a
-real-time call. See [`docs/SIMULATED_MIC.md`](docs/SIMULATED_MIC.md) for the
-full results table, the guard semantics and Codespaces instructions.
+Measured on 2 vCPU / 4 GB: 821 MB peak, 663 ms end-to-end p95, 72% CPU for a
+real-time call, and WER 0.000 on NOIZEUS street noise at 10 dB. The 4 GB tier
+caps memory at 2662 MB and admits one call; the guard trips 10% below the
+ceiling so a model load cannot overshoot it. See
+[`docs/SIMULATED_MIC.md`](docs/SIMULATED_MIC.md) for the full results, the
+hardware tiers, the noisy-audio VAD findings and Codespaces instructions.
 
 Operational notes:
 

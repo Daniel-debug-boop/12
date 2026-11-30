@@ -64,6 +64,36 @@ remaining clauses are synthesized while earlier ones play. The LLM is the
 dominant remaining cost for turns that actually need a rewrite. Short replies
 skip it entirely via the fast-skip guard.
 
+## Measured live-turn latency vs estimates
+
+The table above composes stage measurements; it is not one instrumented turn.
+The simulated-microphone harness measures a whole turn — mic → VAD → denoise →
+STT → TTS → file — on a real corpus, so use these numbers instead of the
+estimates for the fast profile:
+
+| Profile | Turn measured | e2e first audio p95 | Peak RSS |
+|---------|---------------|---------------------|----------|
+| `fast_call` (tiny INT8 + Piper + Silero, LLM off) | NOIZEUS street 10 dB, 2.5 s speech | **663 ms** | 821 MB |
+| `fast_call`, two concurrent calls | same clip on 2 microphones | 674 / 656 ms | 1296 MB |
+| `fast_call`, accurate STT (`base.en`) | NOIZEUS clean, 2.5 s speech | 716 ms | 977 MB |
+
+Details and the noisy-audio limits are in `docs/SIMULATED_MIC.md`.
+
+### What is measured, estimated or untested
+
+| Option | Status |
+|--------|--------|
+| whisper tiny INT8, Piper, Silero, LLM off | **measured** — the table above |
+| whisper `base.en` | **measured** — +~100 ms, better on band-limited speech |
+| Gemma 3 1B Q4_K_M rewrite | **stage-measured** (LLM p50 1767 ms); the end-to-end rewrite turn is the estimate above, not a live measurement |
+| Kokoro TTS | **stage-measured** — ~4.2 s per clause at fp32, ~10× slower than Piper here |
+| OpenVoice V2 timbre conversion | **untested** — needs a warm worker and the optional dependencies; it adds latency on top of Piper |
+| `aivoice inbound` translation loop | **untested in this environment** — needs two audio devices and a real call; it is not a single-call path |
+
+Do not read the 663 ms figure as an unqualified product claim: it is one CPU
+class (2 vCPU / 4 GB), a 2.5 s utterance, English, LLM off. A rewrite turn pays
+the LLM stage, and a low-end machine with one free core will be slower.
+
 ## SLO
 
 The budget below is what the scheduled real-model job

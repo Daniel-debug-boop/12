@@ -108,14 +108,21 @@ def _safe_members(archive: zipfile.ZipFile) -> list[str]:
     return names
 
 
-def _extract_wavs(archive_path: Path, dest: Path) -> list[Path]:
+def _extract_wavs(archive_path: Path, dest: Path, prefer: str | None = None) -> list[Path]:
     with zipfile.ZipFile(archive_path) as zf:
         members = _safe_members(zf)
         if not members:
             return []
         # NOIZEUS ships Clean.wav plus one noisy variant per sentence; prefer
-        # the noisy one so denoise/VAD have something to work on.
-        members.sort(key=lambda n: ("clean" in Path(n).name.lower(), n))
+        # the noisy one so denoise/VAD have something to work on. ``prefer``
+        # picks a sentence ("sp07") instead of always taking sp01.
+        members.sort(
+            key=lambda n: (
+                prefer is not None and prefer.lower() not in Path(n).name.lower(),
+                "clean" in Path(n).name.lower(),
+                n,
+            )
+        )
         out: list[Path] = []
         for member in members:
             target = dest / Path(member.replace("\\", "/")).name
@@ -141,13 +148,13 @@ def read_audio(path: str | Path, sample_rate: int = 16_000) -> np.ndarray:
 
 
 def load_archive(
-    archive_path: str | Path, sample_rate: int = 16_000
+    archive_path: str | Path, sample_rate: int = 16_000, *, prefer: str | None = None
 ) -> tuple[np.ndarray, str] | None:
     """Extract the preferred WAV from a zip (NOIZEUS) and read it."""
     archive = Path(archive_path)
     dest = Path(tempfile.mkdtemp(prefix="aivoice-noiseus-"))
     try:
-        extracted = _extract_wavs(archive, dest)
+        extracted = _extract_wavs(archive, dest, prefer)
     except (OSError, zipfile.BadZipFile) as exc:
         log.warning("cannot read %s: %s", archive, exc)
         return None
@@ -161,6 +168,7 @@ def resolve_source(
     *,
     sample_rate: int = 16_000,
     duration_s: float = 120.0,
+    prefer: str | None = None,
 ) -> tuple[np.ndarray, str]:
     """Return ``(mono float32 @ sample_rate, label)``.
 
@@ -174,7 +182,7 @@ def resolve_source(
         if direct is not None:
             return read_audio(direct, sample_rate), f"wav:{direct}"
         for archive in sorted(root.glob("*.zip")):
-            loaded = load_archive(archive, sample_rate)
+            loaded = load_archive(archive, sample_rate, prefer=prefer)
             if loaded is not None:
                 return loaded
 

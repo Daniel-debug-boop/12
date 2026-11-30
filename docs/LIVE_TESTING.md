@@ -4,6 +4,31 @@ This checklist is for testing AIVoice with a local microphone and a social voice
 application such as Discord. It does not configure billing, account services,
 or license enforcement.
 
+## What is already verified, and what still needs hardware
+
+Verified without a sound card, by the simulated-microphone harness on
+2 vCPU / 4 GB (see `docs/SIMULATED_MIC.md` for numbers):
+
+- the real VAD → denoise → STT → TTS threads, queues and barge-in counters;
+- end-of-turn latency (~663 ms p95) and WER on real NOIZEUS audio;
+- memory ceilings, admission control and guard behaviour under concurrency;
+- `aivoice setup --non-interactive --skip-llm`, `aivoice upgrade` and
+  `aivoice consent list` on a clean `$HOME`.
+
+Still unverified here, and why:
+
+- **PulseAudio routing** (`aivoice route on`, `AI_Clean_Microphone`): this host
+  has no `/dev/snd` and no PulseAudio/PipeWire server.
+- **Audible barge-in** and a 30-minute live session: no microphone, no call app.
+- **`aivoice inbound` feedback loop**: needs two real audio endpoints.
+- **Distro packages / AppImage / Flatpak**: none are built or shipped yet;
+  installation is the source installer and the container image.
+
+A first-run install without the Gemma weights will report the LLM backend as
+failed. That is expected: run `aivoice download --accept-model-terms` for it, or
+`aivoice setup --non-interactive --skip-llm` to configure a fast-call-only
+install.
+
 ## Before the session
 
 1. Use a Linux machine with PulseAudio or PipeWire and a working physical

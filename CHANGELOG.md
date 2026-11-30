@@ -18,6 +18,28 @@ All notable changes are recorded here. The format follows
 - `Pipeline.start(capture=..., player=...)` and `Pipeline.feed_frame()` accept
   an injected source, which is what the harness uses; production device
   behaviour is unchanged.
+- **Real NOIZEUS support** (`aivoice.audio.noizeus`): parses the published
+  naming (`sp07_babble_sn5.wav`), carries the 30 reference sentences, computes
+  WER with standard normalisation and downloads the archives on request.
+  `--fetch-noizeus`, `--sentence`, `--stt-model` and `--wer-budget` make a
+  corpus run reproducible; the harness exits 5 when the transcript misses the
+  budget. Results in `docs/SIMULATED_MIC.md`.
+- **Hardware-aware ceilings and admission control**: the harness derives the
+  RSS ceiling from a RAM tier (4/8/16 GB), caps concurrent streams per tier, and
+  only starts a stream when its model set fits under the ceiling. The guard now
+  samples every 25 ms and trips a margin early.
+- **Noisy-audio and thread tuning knobs**: `--vad-threshold`,
+  `--min-silence-ms`, `--denoise-strength`, `--cpu-threads`, `--omp-threads`
+  and `--pad-s`, so turn boundaries and thread headroom can be measured on a
+  real corpus instead of guessed.
+
+### Fixed
+
+- **The last utterance of a call was dropped on stop.** The VAD flushed the
+  in-progress utterance after STT had already exited on an empty queue, so it
+  was never transcribed, never spoken and left no e2e latency sample. Stages
+  now pass a shutdown marker down the chain and exit only when their upstream
+  has finished; the same NOIZEUS clip scores identically across repeated runs.
 
 ## [1.3.0] - 2026-11-29
 
