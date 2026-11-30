@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 from aivoice.text.glossary import Glossary, Term
-from aivoice.text.suggest import MinedText, gather_texts, suggest_candidates
+from aivoice.text.suggest import (
+    MinedText,
+    find_candidates,
+    gather_texts,
+    suggest_candidates,
+)
 
 
 def _g(threshold: float = 0.99) -> Glossary:
@@ -65,9 +70,11 @@ def test_gather_reads_saved_transcripts_and_skips_rewrites(tmp_path):
         "2026-01-02 INFO aivoice.pipeline: [4] en: glossary fixes: x->y\n",
         encoding="utf-8",
     )
-    texts, notes = gather_texts([tmp_path])
-    joined = [t.text for t in texts]
-    assert notes == []
+    report = gather_texts([tmp_path])
+    joined = [t.text for t in report.texts]
+    assert report.notes == ()
+    assert report.files_scanned == 2 and report.files_skipped == 0
+    assert report.bytes_read > 0
     assert "kubernetties is slow" in joined
     assert "kubernetties again" in joined
     assert all("The cluster" not in t for t in joined)  # rewrite output
@@ -75,14 +82,77 @@ def test_gather_reads_saved_transcripts_and_skips_rewrites(tmp_path):
 
 
 def test_gather_reports_missing_paths(tmp_path):
-    texts, notes = gather_texts([tmp_path / "nope"])
-    assert texts == [] and notes and "not found" in notes[0]
+    report = gather_texts([tmp_path / "nope"])
+    assert report.texts == ()
+    assert report.notes and "not found" in report.notes[0]
 
 
-def test_gather_rejects_binary_files(tmp_path):
+def test_gather_rejects_binary_files_and_counts_them(tmp_path):
     (tmp_path / "blob.log").write_bytes(b"\x00\x01\x02binary")
-    texts, _ = gather_texts([tmp_path])
-    assert texts == []
+    report = gather_texts([tmp_path])
+    assert report.texts == ()
+    assert report.files_scanned == 0 and report.files_skipped == 1
+
+
+def test_gather_stops_at_the_file_limit(tmp_path):
+    for i in range(3):
+        (tmp_path / f"{i}.log").write_text("[1] en: hi there", encoding="utf-8")
+    report = gather_texts([tmp_path], max_files=2)
+    assert report.files_scanned == 2
+    assert any("stopped after 2 files" in note for note in report.notes)
+
+
+def test_gather_stops_at_the_byte_budget(tmp_path):
+    for i in range(3):
+        (tmp_path / f"{i}.log").write_text("[1] en: " + "x" * 100, encoding="utf-8")
+    report = gather_texts([tmp_path], max_total_bytes=50)
+    assert report.files_scanned == 1
+    assert report.files_skipped == 2
+    assert any("of logs" in note for note in report.notes)
+
+
+def test_new_proper_nouns_are_suggested_as_terms():
+    texts = [
+        MinedText("a.log", "we met Nexora Labs yesterday"),
+        MinedText("b.log", "i told Nexora Labs about the plan"),
+    ]
+    _variants, terms, stats = find_candidates(texts, _g(), min_count=1)
+    assert any(c.canonical == "Nexora Labs" and c.kind == "new_term" for c in terms)
+    assert all(c.kind == "new_term" for c in terms)
+    assert stats.windows > 0 and stats.comparisons > 0
+
+
+def test_sentence_initial_common_words_are_not_new_terms():
+    texts = [
+        MinedText("a.log", "Deploy is finished"),
+        MinedText("b.log", "Deploy is done"),
+        MinedText("c.log", "The release is fine"),
+    ]
+    _, terms, _ = find_candidates(texts, _g(), min_count=1)
+    assert all(c.canonical not in {"Deploy", "The"} for c in terms)
+
+
+def test_new_terms_respect_min_count_and_the_no_new_terms_switch():
+    texts = [MinedText("a.log", "we met Nexora Labs")]
+    _, terms, _ = find_candidates(texts, _g(), min_count=2)
+    assert terms == []
+    _, terms, _ = find_candidates(
+        [MinedText("a.log", "we met Nexora Labs"), MinedText("b", "Nexora Labs again")],
+        _g(),
+        min_count=1,
+        include_new_terms=False,
+    )
+    assert terms == []
+
+
+def test_trigram_prefilter_keeps_real_candidates_and_cuts_comparisons():
+    filler = [Term(f"Project {i:02d}") for i in range(30)]
+    glossary = Glossary([*_g().terms, *filler], fuzzy_threshold=0.99)
+    texts = [MinedText("a.log", "we deploy to kubernetties tonight")]
+    variants, _terms, stats = find_candidates(texts, glossary, min_count=1)
+    assert any("kubernett" in c.observed for c in variants)
+    # The prefilter must score fewer windows than a full cross-product.
+    assert stats.comparisons < stats.windows * len(glossary.terms)
 
 
 def test_candidates_are_ranked_by_repetition():

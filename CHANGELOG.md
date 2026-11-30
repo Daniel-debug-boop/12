@@ -35,10 +35,19 @@ All notable changes are recorded here. The format follows
 
 - **`aivoice glossary suggest`** (`aivoice/text/suggest.py`): mines saved
   utterances and transcript log lines for windows that scored just below the
-  fuzzy auto-correct threshold, ranks them by repetition, and prints the
-  `variants` to add. It never edits the glossary; `--from`, `--min-score`,
-  `--min-count`, `--limit` and `--json` shape the report. Windows that overlap
-  an existing term or listed variant are excluded.
+  fuzzy auto-correct threshold and for repeated proper nouns the glossary does
+  not know at all, ranks them by repetition, and prints the `variants` / new
+  terms to add. It never edits the glossary; `--from`, `--min-score`,
+  `--min-count`, `--limit`, `--no-new-terms` and `--json` shape the report.
+  Windows overlapping an existing term/variant or a spelling the repair pass
+  already fixes are excluded, and the tightest window per region wins.
+  Mining is prefiltered: windows made only of corpus-filler words or English
+  function words are skipped unweighted, canonical terms are indexed by
+  character trigrams, and only trigram-close terms reach the similarity
+  comparison. A scan is capped at 5,000 files, 8 MB per file and 256 MB total,
+  and hitting a cap prints a note. The report now prints a scan summary (files,
+  bytes, transcripts, skipped files, scored windows, elapsed) and `--json`
+  entries carry `kind: "variant" | "new_term"`.
 - **Animated README**: an isometric, animated SVG hero
   (`docs/assets/hero.svg`) plus a Mermaid architecture diagram, measured-at-a-
   glance table and stage-latency table. Every number links to the document that

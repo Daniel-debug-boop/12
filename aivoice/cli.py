@@ -166,7 +166,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=2,
         help="minimum occurrences before a spelling is suggested (default 2)",
     )
-    gs.add_argument("--limit", type=int, default=20, help="maximum candidates to print")
+    gs.add_argument("--limit", type=int, default=20, help="maximum candidates per kind")
+    gs.add_argument(
+        "--no-new-terms",
+        action="store_true",
+        help="only report near-miss variants, not unknown repeated names",
+    )
     gs.add_argument("--json", action="store_true", help="print candidates as JSON")
 
     sp = sub.add_parser(
@@ -747,65 +752,97 @@ def cmd_support(args) -> int:
     return 0
 
 
-def _cmd_glossary_suggest(args, cfg, glossary, glossary_path) -> int:
-    from .text.suggest import gather_texts, suggest_candidates
+def _bytes_label(count: int) -> str:
+    if count >= 1_000_000:
+        return f"{count / 1_000_000:.1f} MB"
+    if count >= 1_000:
+        return f"{count / 1_000:.0f} kB"
+    return f"{count} B"
 
-    if not glossary.terms:
-        print(f"glossary {glossary_path} has no terms to compare against", file=sys.stderr)
-        return 1
+
+def _cmd_glossary_suggest(args, cfg, glossary, glossary_path) -> int:
+    from .text.suggest import find_candidates, gather_texts
+
     sources = list(getattr(args, "sources", None) or [])
     if not sources:
         if cfg.runtime.save_wav_dir:
             sources.append(str(cfg.resolve(cfg.runtime.save_wav_dir)))
         sources.append(str(cfg.resolve("logs")))
-    texts, notes = gather_texts(sources)
-    for note in notes:
+    report = gather_texts(sources)
+    for note in report.notes:
         print(f"note: {note}", file=sys.stderr)
-    if not texts:
+    if not report.texts:
         print(
             "no transcripts found; pass --from a log, a saved transcript or a directory",
             file=sys.stderr,
         )
         return 1
 
-    found = suggest_candidates(
-        texts,
+    variants, new_terms, stats = find_candidates(
+        report.texts,
         glossary,
         min_score=args.min_score,
         min_count=args.min_count,
         limit=args.limit,
+        include_new_terms=not getattr(args, "no_new_terms", False),
     )
+    found = [*variants, *new_terms]
     if args.json:
         print(json.dumps([c.as_dict() for c in found], indent=2))
         return 0
 
-    files = len({t.source for t in texts})
-    print(f"mined {len(texts)} transcript(s) from {files} file(s)")
+    elapsed = (
+        f"{stats.elapsed_ms / 1000:.1f} s"
+        if stats.elapsed_ms >= 1000
+        else f"{stats.elapsed_ms:.0f} ms"
+    )
+    print(
+        f"scanned {report.files_scanned} file(s) · {_bytes_label(report.bytes_read)} · "
+        f"{len(report.texts)} transcript(s) · skipped {report.files_skipped} · "
+        f"{stats.windows:,} windows scored "
+        f"({stats.prefiltered:,} filler windows skipped) in {elapsed}"
+    )
     if not found:
         print(
             f"no near misses between {args.min_score:.2f} and the "
-            f"{glossary.fuzzy_threshold:.2f} auto-correct threshold"
+            f"{glossary.fuzzy_threshold:.2f} auto-correct threshold, and no "
+            "repeated unknown names"
         )
         print("try --min-count 1 or --min-score 0.55 for more candidates")
         return 0
 
-    print(
-        f"near misses below the {glossary.fuzzy_threshold:.2f} auto-correct threshold:"
-    )
     print()
-    print(f"  {'canonical':<20} {'observed':<24} {'score':>5}  {'seen':>4}  source")
+    print(
+        f"  {'kind':<9} {'canonical':<20} {'spelling':<20} {'score':>5}  {'seen':>4}  source"
+    )
     for c in found:
         where = Path(c.sources[0]).name if c.sources else "?"
         if len(c.sources) > 1:
             where = f"{where} (+{len(c.sources) - 1})"
-        print(f"  {c.canonical:<20} {c.observed:<24} {c.score:>5.2f}  {c.count:>4}  {where}")
+        score = "—" if c.score is None else f"{c.score:.2f}"
+        kind = "variant" if c.kind == "variant" else "new term"
+        print(
+            f"  {kind:<9} {c.canonical:<20} {c.observed:<20} {score:>5}  "
+            f"{c.count:>4}  {where}"
+        )
     print()
-    print(f"add one as a variant in {glossary_path}:")
-    first = found[0]
-    print(
-        "  "
-        + json.dumps({"canonical": first.canonical, "variants": [first.observed]}, ensure_ascii=False)
-    )
+    if variants:
+        first = variants[0]
+        print(f"add a variant in {glossary_path}:")
+        print(
+            "  "
+            + json.dumps(
+                {"canonical": first.canonical, "variants": [first.observed]},
+                ensure_ascii=False,
+            )
+        )
+    if new_terms:
+        first_term = new_terms[0]
+        print(f"add a new term in {glossary_path}:")
+        print(
+            "  "
+            + json.dumps({"canonical": first_term.canonical}, ensure_ascii=False)
+        )
     return 0
 
 

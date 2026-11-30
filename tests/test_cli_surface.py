@@ -43,7 +43,36 @@ def test_glossary_suggest_mines_transcripts(tmp_path, capsys) -> None:
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload and payload[0]["canonical"] == "Kubernetes"
+    assert payload[0]["kind"] == "variant"
     assert "kuberneddies" in payload[0]["variants"][0].lower()
+
+
+def test_glossary_suggest_reports_unknown_names(tmp_path, capsys) -> None:
+    (tmp_path / "call.log").write_text(
+        "2026-01-02 INFO aivoice.pipeline: [1] en: we met Halcyon Freight on friday\n"
+        "2026-01-02 INFO aivoice.pipeline: [2] en: i told Halcyon Freight about it\n",
+        encoding="utf-8",
+    )
+    code = cli.main(
+        ["glossary", "suggest", "--from", str(tmp_path), "--min-count", "1", "--json"]
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert any(
+        entry["kind"] == "new_term" and entry["canonical"] == "Halcyon Freight"
+        for entry in payload
+    )
+
+
+def test_glossary_suggest_prints_a_scan_summary(tmp_path, capsys) -> None:
+    (tmp_path / "utt_0001.txt").write_text(
+        '{"in": "we deploy to kuberneddies tonight", "out": "ignored"}',
+        encoding="utf-8",
+    )
+    assert cli.main(["glossary", "suggest", "--from", str(tmp_path), "--min-count", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "scanned 1 file(s)" in out
+    assert "windows scored" in out
 
 
 def test_glossary_suggest_reports_missing_sources(tmp_path, capsys) -> None:

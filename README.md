@@ -390,28 +390,44 @@ the reference tests.
 The model is only as good as its variants, and the spellings it misses are
 already in your logs. `suggest` mines what this install saved
 (`runtime.save_wav_dir/utt_*.txt`, the transcript lines in `logs/`, or paths you
-pass with `--from`), scores every token window exactly as the repair pass does,
-and prints the spellings that landed **below** the auto-correct threshold but
-close enough to be worth pinning:
+pass with `--from`) and reports two kinds of suggestion:
+
+* **variants** — token windows that scored **below** the auto-correct threshold
+  but close enough to be worth pinning;
+* **new terms** — capitalised names repeated away from the start of a sentence
+  (or with inner capitals/digits) that the glossary does not know at all.
 
 ```bash
 $ aivoice glossary suggest
-mined 412 transcript(s) from 3 file(s)
-near misses below the 0.90 auto-correct threshold:
+scanned 37 file(s) · 4.2 MB · 1,204 transcript(s) · skipped 2 · 8,112 windows scored (457,788 filler windows skipped) in 1.9 s
 
-  canonical            observed                 score  seen  source
-  Kubernetes           kubernetties              0.82     6  utt_0043.txt (+2)
-  Ayesha Khan          aisha khann              0.79     2  call.log
+  kind      canonical            spelling             score  seen  source
+  variant   Kubernetes           kuberneddies          0.82     6  utt_0043.txt (+2)
+  new term  Halcyon Freight      Halcyon Freight          —     4  call.log
 
-add one as a variant in /home/me/.aivoice/config/glossary.json:
-  {"canonical": "Kubernetes", "variants": ["kubernetties"]}
+add a variant in /home/me/.aivoice/config/glossary.json:
+  {"canonical": "Kubernetes", "variants": ["kuberneddies"]}
+add a new term in /home/me/.aivoice/config/glossary.json:
+  {"canonical": "Halcyon Freight"}
 ```
 
-Nothing is edited automatically: review the list, then add the variants you
-recognise. `--min-count` (default 2), `--min-score` (default 0.62), `--limit`
-and `--json` control the report. Windows that already match a term — including
-"Kubernetes and" — are excluded, and the tightest window in each region wins,
-so a suggestion is a real spelling, not a fragment of a sentence.
+Nothing is edited automatically: review the list, then add what you recognise.
+`--min-count` (default 2), `--min-score` (default 0.62), `--limit`, `--json` and
+`--no-new-terms` control the report. Windows that already match a term —
+including "Kubernetes and" — are excluded, the tightest window in each region
+wins, and a word the repair pass already fixes blocks wider sentence fragments,
+so a suggestion is a real spelling, not a clipped sentence.
+
+Mining is built for months of logs. A window made only of words that dominate
+the corpus (plus English function words) is skipped without scoring, each
+canonical term is indexed by character trigrams, and only terms that share
+enough trigrams reach the similarity comparison. Measured here on synthetic
+corpora: 3,000 transcripts / 120k tokens scored in 1.9 s (1,018 comparisons
+instead of 7.2 M), and a 1,500-file / 30,000-transcript / 4.6 MB directory in
+6.6 s with 1.98 M filler windows skipped. The scan summary always reports the
+files, bytes, transcripts, skipped files, scored windows and elapsed time so a
+slow run is attributable; the defaults cap a scan at 5,000 files, 8 MB per file
+and 256 MB in total, and a cap that is hit is printed as a note.
 
 ---
 
