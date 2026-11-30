@@ -168,6 +168,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     gs.add_argument("--limit", type=int, default=20, help="maximum candidates per kind")
     gs.add_argument(
+        "--max-files",
+        type=int,
+        default=5000,
+        metavar="N",
+        help="stop after N files, so a huge tree stays bounded (default 5000)",
+    )
+    gs.add_argument(
+        "--max-mb",
+        type=float,
+        default=256,
+        metavar="MB",
+        help="stop after reading MB megabytes across all files (default 256)",
+    )
+    gs.add_argument(
         "--no-new-terms",
         action="store_true",
         help="only report near-miss variants, not unknown repeated names",
@@ -763,12 +777,25 @@ def _bytes_label(count: int) -> str:
 def _cmd_glossary_suggest(args, cfg, glossary, glossary_path) -> int:
     from .text.suggest import find_candidates, gather_texts
 
+    max_files = getattr(args, "max_files", 5000)
+    max_mb = getattr(args, "max_mb", 256.0)
+    if max_files < 1:
+        print("error: --max-files must be at least 1", file=sys.stderr)
+        return 2
+    if max_mb <= 0:
+        print("error: --max-mb must be greater than 0", file=sys.stderr)
+        return 2
+
     sources = list(getattr(args, "sources", None) or [])
     if not sources:
         if cfg.runtime.save_wav_dir:
             sources.append(str(cfg.resolve(cfg.runtime.save_wav_dir)))
         sources.append(str(cfg.resolve("logs")))
-    report = gather_texts(sources)
+    report = gather_texts(
+        sources,
+        max_files=max_files,
+        max_total_bytes=int(max_mb * 1_000_000),
+    )
     for note in report.notes:
         print(f"note: {note}", file=sys.stderr)
     if not report.texts:

@@ -74,6 +74,17 @@ _STOPWORDS = frozenset(
 )
 
 
+# Weekdays and months are capitalised and repeat in ordinary speech, but they
+# are never a product, person or project name worth adding to a glossary.
+_CALENDAR_WORDS = frozenset(
+    {
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
+        "sunday", "january", "february", "march", "april", "may", "june",
+        "july", "august", "september", "october", "november", "december",
+    }
+)
+
+
 @dataclass(frozen=True)
 class MinedText:
     source: str
@@ -471,7 +482,7 @@ def _new_term_candidates(
                 i = j
                 continue
             key = _norm(" ".join(words))
-            if len(key) < 3 or key in known:
+            if len(key) < 3 or key in known or key in _CALENDAR_WORDS:
                 i = j
                 continue
             strong = (not _sentence_initial(mined.text, start)) or any(

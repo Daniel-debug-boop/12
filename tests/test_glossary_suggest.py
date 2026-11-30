@@ -145,6 +145,15 @@ def test_new_terms_respect_min_count_and_the_no_new_terms_switch():
     assert terms == []
 
 
+def test_weekdays_and_months_are_not_suggested_as_new_terms():
+    texts = [
+        MinedText("a.log", "the review is scheduled for Tuesday at 4.30"),
+        MinedText("b.log", "we ship on Tuesday and review in March"),
+    ]
+    _, terms, _ = find_candidates(texts, _g(), min_count=1)
+    assert terms == []
+
+
 def test_trigram_prefilter_keeps_real_candidates_and_cuts_comparisons():
     filler = [Term(f"Project {i:02d}") for i in range(30)]
     glossary = Glossary([*_g().terms, *filler], fuzzy_threshold=0.99)

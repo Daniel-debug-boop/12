@@ -413,7 +413,9 @@ add a new term in /home/me/.aivoice/config/glossary.json:
 
 Nothing is edited automatically: review the list, then add what you recognise.
 `--min-count` (default 2), `--min-score` (default 0.62), `--limit`, `--json` and
-`--no-new-terms` control the report. Windows that already match a term —
+`--no-new-terms` control the report. `--max-files` (default 5000) and
+`--max-mb` (default 256) bound or widen the scan; pass a larger value to search
+a bigger archive, or a small one to sample quickly. Windows that already match a term —
 including "Kubernetes and" — are excluded, the tightest window in each region
 wins, and a word the repair pass already fixes blocks wider sentence fragments,
 so a suggestion is a real spelling, not a clipped sentence.

@@ -21,6 +21,9 @@ voices/
 htmlcov/
 coverage.xml
 
+# Frontend tooling
+site/node_modules/
+
 # Session / local tooling
 .freebuff/
 .env

@@ -75,6 +75,69 @@ def test_glossary_suggest_prints_a_scan_summary(tmp_path, capsys) -> None:
     assert "windows scored" in out
 
 
+def test_glossary_suggest_flags_bound_the_scan(tmp_path, capsys) -> None:
+    for i in range(3):
+        (tmp_path / f"{i}.log").write_text(
+            f"2026-01-02 INFO aivoice.pipeline: [1] en: we deploy to kuberneddies {i}\n",
+            encoding="utf-8",
+        )
+    code = cli.main(
+        [
+            "glossary",
+            "suggest",
+            "--from",
+            str(tmp_path),
+            "--min-count",
+            "1",
+            "--max-files",
+            "1",
+        ]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "scanned 1 file(s)" in out and "skipped 2" in out
+
+
+def test_glossary_suggest_flags_widen_the_scan(tmp_path, capsys) -> None:
+    for i in range(3):
+        (tmp_path / f"{i}.log").write_text(
+            f"2026-01-02 INFO aivoice.pipeline: [1] en: we deploy to kuberneddies {i}\n",
+            encoding="utf-8",
+        )
+    assert (
+        cli.main(
+            [
+                "glossary",
+                "suggest",
+                "--from",
+                str(tmp_path),
+                "--min-count",
+                "1",
+                "--max-files",
+                "10",
+            ]
+        )
+        == 0
+    )
+    assert "scanned 3 file(s)" in capsys.readouterr().out
+
+
+def test_glossary_suggest_rejects_bad_bounds(tmp_path, capsys) -> None:
+    (tmp_path / "a.log").write_text("[1] en: hi", encoding="utf-8")
+    assert (
+        cli.main(
+            ["glossary", "suggest", "--from", str(tmp_path), "--max-files", "0"]
+        )
+        == 2
+    )
+    assert "--max-files" in capsys.readouterr().err
+    assert (
+        cli.main(["glossary", "suggest", "--from", str(tmp_path), "--max-mb", "0"])
+        == 2
+    )
+    assert "--max-mb" in capsys.readouterr().err
+
+
 def test_glossary_suggest_reports_missing_sources(tmp_path, capsys) -> None:
     code = cli.main(["glossary", "suggest", "--from", str(tmp_path / "nope")])
     assert code == 1

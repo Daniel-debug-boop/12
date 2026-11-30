@@ -38,7 +38,9 @@ All notable changes are recorded here. The format follows
   fuzzy auto-correct threshold and for repeated proper nouns the glossary does
   not know at all, ranks them by repetition, and prints the `variants` / new
   terms to add. It never edits the glossary; `--from`, `--min-score`,
-  `--min-count`, `--limit`, `--no-new-terms` and `--json` shape the report.
+  `--min-count`, `--limit`, `--no-new-terms` and `--json` shape the report;
+  `--max-files` (default 5000) and `--max-mb` (default 256) bound or widen the
+  scan. Weekdays and months are not reported as new terms.
   Windows overlapping an existing term/variant or a spelling the repair pass
   already fixes are excluded, and the tightest window per region wins.
   Mining is prefiltered: windows made only of corpus-filler words or English
