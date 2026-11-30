@@ -43,18 +43,27 @@ All notable changes are recorded here. The format follows
   at the end of the endpointing window. Turn figures rise by ~250 ms and are now
   comparable to what a caller experiences; `stt_end_to_done_ms`,
   `stt_done_to_first_audio_ms` and `first_audio_to_submit_ms` split the turn so a
-  regression is attributable. Tables report p50/p90/p95/p99.
+  regression is attributable. Tables report p50/p90/p95/p99, and
+  `first_audio_to_submit_ms` is recorded once per utterance rather than once per
+  clause.
 - **Pre-allocated framing buffer** in the VAD path: no per-frame `concatenate`
   or slice allocation (1.19 µs → 0.59 µs per 32 ms block).
 - **VAD warmup** at startup alongside whisper, Piper and the denoiser, so the
   first frame does not pay graph initialisation.
-- **Adaptive endpointing is available but off by default.** It trims 100 ms
-  after steady speech and extends 100 ms on hesitant speech, but on real 8 kHz
-  corpus audio it classified every clip as hesitant (adding 100 ms) and a 150 ms
-  trim clipped a trailing word. `min_silence_ms: 250` is the validated 100 ms win.
+- **Endpointing is a fixed tail again.** An adaptive variant (shorter after
+  steady speech, longer after hesitation) was prototyped and removed: on real
+  8 kHz corpus audio it judged every clip hesitant, adding 100 ms instead of
+  saving any, and a 150 ms trim clipped a trailing fricative.
+  `min_silence_ms: 250` stays the validated 100 ms recommendation.
+- **Rewrite generation budget scales with the input** (`3 × words + 8`, capped
+  at `llm.max_tokens`). A short sentence no longer waits out the 32-token cap
+  (~2.5 s worst case at 13 tok/s); translation keeps the full budget.
 
 ### Fixed
 
+- **`first_audio_to_submit_ms` was recorded once per clause.** A multi-clause
+  turn produced several samples for one submit, skewing its p95; it is now
+  recorded for the first clause only.
 - **The last utterance of a call was dropped on stop.** The VAD flushed the
   in-progress utterance after STT had already exited on an empty queue, so it
   was never transcribed, never spoken and left no e2e latency sample. Stages

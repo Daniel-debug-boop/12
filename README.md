@@ -294,7 +294,8 @@ On the 2-vCPU reference environment, the LLM remains the dominant cost
 (~1.8–2.0 s measured) for turns that need a rewrite. See
 [`docs/BENCHMARK.md`](docs/BENCHMARK.md) for the full run and end-to-end
 estimates. Push-to-talk, fast-skip, and `llm.n_ctx=512` /
-`llm.max_tokens=32` reduce work for short replies. The Kokoro int8 graph is not
+`llm.max_tokens=32` reduce work for short replies, and the rewrite budget scales
+with the input (`3 × words + 8`) so a short sentence never waits out the cap. The Kokoro int8 graph is not
 recommended on CPUs without VNNI; it measured about 2.5× slower than fp32 in
 the reference tests.
 

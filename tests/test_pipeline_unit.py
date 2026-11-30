@@ -213,3 +213,45 @@ def test_passthrough_routes_audio_without_loading_stt_or_tts() -> None:
 
     assert loaded == [], "passthrough must not load STT or TTS"
     assert played == [512]
+
+
+def test_first_audio_to_submit_is_recorded_once_per_utterance() -> None:
+    """Clause-level jobs share one turn: the submit cost is paid once."""
+    from aivoice.pipeline import _END, TextJob
+
+    pipe = _pipeline()
+    recorded: list[str] = []
+    original = pipe.metrics.record
+
+    def spy(name, value, *args, **kwargs):
+        recorded.append(name)
+        return original(name, value, *args, **kwargs)
+
+    pipe.metrics.record = spy  # type: ignore[method-assign]
+    pipe.synthesizer.synthesize = lambda *a, **k: (  # type: ignore[method-assign]
+        np.zeros(512, dtype=np.float32),
+        22050,
+    )
+
+    class _Player:
+        playing = False
+
+        def play(self, audio, sample_rate, **kwargs):
+            return None
+
+        def stop(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    pipe.player = _Player()
+    pipe._stop.set()
+    pipe._llm_done.set()
+    for text in ("First clause here.", "Second clause here.", "Third one."):
+        pipe._tts_q.put(TextJob(7, text, 0, 0.0, "skip"))
+    pipe._tts_q.put(_END)
+    pipe._tts_worker()
+
+    assert recorded.count("e2e_first_audio_ms") == 1, recorded
+    assert recorded.count("first_audio_to_submit_ms") == 1, recorded

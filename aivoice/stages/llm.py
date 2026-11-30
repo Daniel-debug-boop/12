@@ -49,6 +49,19 @@ def rewrite_preserves_content(source: str, output: str) -> bool:
     return retained / sum(source_words.values()) >= _MIN_REWRITE_COVERAGE
 
 
+def token_budget_for(text: str, cap: int) -> int:
+    """Cap a rewrite to what its input can plausibly need.
+
+    Gemma on 2 cores runs at ~13 tok/s, so every token in the cap is ~77 ms of
+    worst-case wait. A short sentence used to be allowed the full budget even
+    though its rewrite is a handful of tokens; scaling with input length bounds
+    that wait without truncating a normal rewrite (about 1.3 tokens per word).
+    Translation is exempt: other languages have a different token economy.
+    """
+    words = len(_WORD_RE.findall(text))
+    return max(8, min(int(cap), 3 * words + 8))
+
+
 def _trim_runaway(output: str, source: str) -> str:
     """If a small model starts explaining, keep only the first sentence."""
     if not output:
@@ -150,7 +163,12 @@ class Rewriter:
         self.load()
         assert self._llm is not None
         messages = self._messages(text, mode, target_language)
-        budget = int(max_tokens or self.cfg.max_tokens)
+        if max_tokens is not None:
+            budget = int(max_tokens)
+        elif mode == "rewrite":
+            budget = token_budget_for(text, self.cfg.max_tokens)
+        else:
+            budget = int(self.cfg.max_tokens)
         deadline = time.monotonic() + float(self.cfg.timeout_s)
         params = {
             "max_tokens": budget,
@@ -209,4 +227,9 @@ class Rewriter:
         return out
 
 
-__all__ = ["Rewriter", "clean_llm_text", "rewrite_preserves_content"]
+__all__ = [
+    "Rewriter",
+    "clean_llm_text",
+    "rewrite_preserves_content",
+    "token_budget_for",
+]

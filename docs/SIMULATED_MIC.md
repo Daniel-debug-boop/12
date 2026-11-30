@@ -120,23 +120,30 @@ On a 2.5 s clip, a turn is ~1.03 s from the last word to first audio:
 | First sample → device submit | 0.7–1.2 ms | `player.play` on the WAV sink |
 
 STT is 55–60% of the turn; the endpointing window is the next largest and the
-only part that can be cut without touching accuracy. `min_silence_ms: 250` saves
+only part that can be cut without touching accuracy. These are shared-host
+numbers: the same clip re-run hours later measured 1437–1513 ms with STT at
+~900 ms instead of ~550 ms, so compare runs made back-to-back, and treat host
+load as part of the error bar. `min_silence_ms: 250` saves
 100 ms and kept WER 0.000 on `sp02`, `sp07` and street `sp26`, and unchanged on
 `sp01` (0.500, the tiny-model miss). It is **not** the default: a live room with
 breaths needs the 350 ms; measure on your own microphone first.
 
-### Adaptive endpointing: measured, and left off
+### Why the tail is 350 ms, and what 250 ms buys
 
-The adaptive variant trims 100 ms after confident, steady speech and adds
-100 ms when the recent window shows VAD dropouts. On real 8 kHz corpus audio it
-classified **every** clip as hesitant (window 450 ms), so it added 100 ms
-instead of saving any; the trimmed audio was identical to the fixed 350 ms case
-because the tail is cut to 100 ms either way. A 150 ms trim was worse: it
-clipped the final word of "…great young actress" (WER 0.111).
+A shorter tail is the cheapest latency win: it costs nothing if the last
+phoneme is safe. An adaptive variant (100 ms shorter after steady speech,
+100 ms longer when the recent window shows VAD dropouts) was prototyped and
+**removed**: on real 8 kHz corpus audio it classified every clip as hesitant,
+so it added 100 ms instead of saving any, and the accepted audio was identical
+to the fixed case. A fixed 150 ms trim was worse: it clipped the final word of
+"…great young actress" (WER 0.111), because the trailing fricative sits at the
+end threshold.
 
-Therefore `vad.adaptive_endpoint` defaults to **false**; it is available for
-16 kHz microphone input where the classifier can be validated. The static
-`min_silence_ms: 250` setting is the measured 100 ms win.
+What did work is the static setting: **`min_silence_ms: 250`** saves 100 ms
+with WER unchanged on `sp02`, `sp07` and 10 dB street `sp26` (and unchanged on
+the `sp01` miss at 0.500). It is a documented recommendation rather than the
+default, because a room with breaths needs the 350 ms; measure your own
+microphone before lowering it.
 
 The per-sentence spread is the finding: `sp01` ("The birch canoe slid on the
 smooth planks") is a known tiny-model miss even on clean audio — it hears
@@ -162,11 +169,13 @@ still queued:
 | 4-sentence paragraph, one job | **568 ms** for 14.5 s of audio |
 | same paragraph, clause 1 only | **143 ms** for 3.7 s of audio |
 
-In the pipeline the paragraph turn produced 3–4 TTS jobs (176–332 ms each) and
-first audio 362 ms after the transcript, instead of waiting for one 568 ms
-synthesis. Short replies are one clause and pay nothing extra. The LLM path
-already streamed clauses; this closes the same gap when the LLM is off or fast-skip
-fires.
+In the pipeline the paragraph turn becomes 3–4 TTS jobs and first audio arrives
+362–698 ms after the transcript across two runs (one busy machine: 176–664 ms
+per clause), instead of waiting for one 568 ms synthesis before any sample
+exists. `first_audio_to_submit_ms` is recorded for the first clause only, so the
+turn's submit cost is not counted once per clause. Short replies are one clause
+and pay nothing extra. The LLM path already streamed clauses; this closes the
+same gap when the LLM is off or fast-skip fires.
 
 ### Overlapping STT with a long monologue
 

@@ -652,7 +652,8 @@ class Pipeline:
                 )
                 if audio.size == 0 or self._is_stale(job.generation):
                     continue
-                if job.id not in self._first_audio_at:
+                is_first_clause = job.id not in self._first_audio_at
+                if is_first_clause:
                     self._first_audio_at[job.id] = time.perf_counter()
                     self.metrics.record(
                         "e2e_first_audio_ms", (self._first_audio_at[job.id] - job.end_ts) * 1000
@@ -673,10 +674,12 @@ class Pipeline:
                 self.metrics.record("tts_audio_s", audio.size / sr)
                 assert self.player is not None
                 self.player.play(audio, sr)
-                first_at = self._first_audio_at.get(job.id)
-                if first_at is not None:
+                if is_first_clause:
+                    # One sample per utterance: this is the submit cost of the
+                    # first clause only, not of every clause in the turn.
                     self.metrics.record(
-                        "first_audio_to_submit_ms", (time.perf_counter() - first_at) * 1000
+                        "first_audio_to_submit_ms",
+                        (time.perf_counter() - self._first_audio_at[job.id]) * 1000,
                     )
                 self.cue.speaking()
                 log.debug("[%d] spoke %r", job.id, job.text[:60])

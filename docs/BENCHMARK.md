@@ -136,3 +136,28 @@ When a change is intentional and moves latency, update both this page and the
 workflow input so the record and the gate stay in step. Do not raise a gate to
 make a failing run green without a measured number on this page: an inflated
 budget turns the job into decoration.
+
+## Deliberate non-changes
+
+These were reviewed against the measured numbers and left alone. They are listed
+so the next optimisation pass does not rediscover them.
+
+- **Rewrites still buffer before speaking.** Content loss is the failure this
+  project cares about most, so the first clause waits for the full rewrite and
+  the retention check. Streaming clauses through the rewrite path would cut
+  ~0.5–1 s from the Gemma profile but could speak a dropped fact; it needs a
+  per-clause retention check first. What did change is the generation budget:
+  it now scales with the input (`3 × words + 8`, capped at `max_tokens`), so a
+  six-word sentence cannot wait out the full 32-token budget (~2.5 s at
+  13 tok/s).
+- **No KV/prefix reuse across turns.** The constant system prompt is
+  re-evaluated on every call. Worth roughly 0.1–0.2 s at this prompt size, but
+  it requires low-level llama.cpp context handling and could not be validated on
+  this machine (no `llama-cpp-python`, no weights).
+- **Translation and language packs.** Clause streaming is in place; bilingual
+  accuracy, accent handling and pack bundles need real bilingual call audio,
+  which is not available here.
+- **TTS engines and packaging.** Kokoro costs 3.4–4.3 s per clause on this CPU
+  and OpenVoice is a timbre preset with extra startup cost, so neither is a
+  default-path optimisation. Native packages (Flatpak, AppImage, distro) were
+  not added: there is no packaging sandbox or desktop session to verify them in.

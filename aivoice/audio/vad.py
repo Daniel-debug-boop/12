@@ -146,11 +146,6 @@ class VadSegmenter:
         self._min_silence = int(cfg.min_silence_ms * sample_rate / 1000)
         self._min_speech = int(cfg.min_speech_ms * sample_rate / 1000)
         self._max_speech = int(cfg.max_utterance_s * sample_rate)
-        # ~0.75 s of probability history, used only to decide the tail window.
-        self._recent: deque[float] = deque(
-            maxlen=max(8, round(0.75 * sample_rate / self.frame_samples))
-        )
-        self._last_silence_ms = int(cfg.min_silence_ms)
 
     def _build_backend(self, cfg: VadConfig):
         if cfg.backend == "none":
@@ -175,11 +170,6 @@ class VadSegmenter:
     def last_prob(self) -> float:
         return self._last_prob
 
-    @property
-    def silence_window_ms(self) -> int:
-        """The tail window the last endpoint decision used."""
-        return self._last_silence_ms
-
     def warmup(self) -> None:
         """Run the VAD graph on silence so the first real frame is not cold."""
         silence = np.zeros(self.frame_samples, dtype=np.float32)
@@ -189,27 +179,6 @@ class VadSegmenter:
         except Exception as exc:  # noqa: BLE001 - warmup must never block startup
             log.warning("VAD warmup failed: %s", exc)
         self.vad.reset()
-
-    def _silence_target(self) -> int:
-        """Adaptive endpointing: short tail after steady speech, longer if hesitant."""
-        base = int(self.cfg.min_silence_ms)
-        if not getattr(self.cfg, "adaptive_endpoint", True) or len(self._recent) < 8:
-            self._last_silence_ms = base
-            return self._min_silence
-        end_threshold = max(0.0, self.cfg.threshold - self.cfg.hysteresis)
-        # Judge hesitation on the speech *before* the current silence run;
-        # otherwise the tail itself counts as a dropout and every endpoint looks
-        # hesitant. Excluding it keeps the decision stable while the run grows.
-        silent_frames = min(len(self._recent), self._silence_samples // self.frame_samples)
-        considered = list(self._recent)[: len(self._recent) - silent_frames]
-        if len(considered) < 8:
-            self._last_silence_ms = base
-            return self._min_silence
-        dropouts = sum(1 for p in considered if p < end_threshold) / len(considered)
-        # 100 ms is the most this corpus tolerates: a 150 ms trim clipped the
-        # tail of "actress" because the final fricative sits at the threshold.
-        self._last_silence_ms = max(200, base - 100) if dropouts <= 0.15 else base + 100
-        return int(self._last_silence_ms * self.sample_rate / 1000)
 
     def set_min_silence_ms(self, ms: float) -> None:
         self.cfg.min_silence_ms = int(ms)
@@ -221,7 +190,6 @@ class VadSegmenter:
             return []
         prob = self.vad.prob(frame)
         self._last_prob = prob
-        self._recent.append(prob)
         self._pos += frame.size
         out: list[SpeechSegment] = []
 
@@ -230,8 +198,6 @@ class VadSegmenter:
             if prob >= self.cfg.threshold:
                 self._speaking = True
                 self._silence_samples = 0
-                # Hesitation is judged on the current utterance only.
-                self._recent.clear()
                 self._speech = list(self._preroll)
                 self._speech_samples = sum(f.size for f in self._speech)
                 self._start_sample = self._pos - self._speech_samples
@@ -249,7 +215,7 @@ class VadSegmenter:
         else:
             self._silence_samples = 0
 
-        ended = self._silence_samples >= self._silence_target()
+        ended = self._silence_samples >= self._min_silence
         forced = self._speech_samples >= self._max_speech
         if ended or forced:
             seg = self._finish(trim=not forced)
@@ -270,7 +236,6 @@ class VadSegmenter:
 
     def reset(self) -> None:
         self.vad.reset()
-        self._recent.clear()
         self._preroll.clear()
         self._speech.clear()
         self._speech_samples = 0

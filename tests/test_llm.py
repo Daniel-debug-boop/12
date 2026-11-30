@@ -38,3 +38,37 @@ def test_rewrite_content_guard_allows_punctuation_and_small_grammar_edits():
     rewrite = "I went to the store, and then I came back."
 
     assert rewrite_preserves_content(source, rewrite)
+
+
+def test_rewrite_token_budget_scales_with_the_input():
+    """Each spare token costs ~77 ms of worst-case wait at ~13 tok/s."""
+    from aivoice.stages.llm import token_budget_for
+
+    # A short utterance gets a short budget instead of the 32-token cap.
+    assert token_budget_for("thanks", 32) == 11
+    assert token_budget_for("hello there friend", 32) == 17
+    # Long input still cannot exceed the configured cap.
+    assert token_budget_for(" ".join(["word"] * 40), 32) == 32
+    # Never too small to finish a rewrite.
+    assert token_budget_for("", 32) == 8
+
+
+def test_budget_helper_leaves_translation_and_explicit_caps_alone(monkeypatch):
+    from aivoice.config import LlmConfig
+    from aivoice.stages import llm as llm_mod
+
+    seen: list[int] = []
+
+    class _Fake:
+        def create_chat_completion(self, messages, **params):
+            seen.append(params["max_tokens"])
+            yield {"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}
+
+    rw = llm_mod.Rewriter(LlmConfig())
+    rw._llm = _Fake()
+    list(rw.stream("thanks a lot", mode="rewrite"))
+    list(rw.stream("thanks a lot", mode="translate", target_language="Urdu"))
+    list(rw.stream("thanks a lot", mode="rewrite", max_tokens=99))
+    assert seen[0] == 17          # 3 words -> 3 * 3 + 8
+    assert seen[1] == rw.cfg.max_tokens
+    assert seen[2] == 99
