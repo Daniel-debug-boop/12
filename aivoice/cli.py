@@ -342,8 +342,8 @@ def cmd_run(args) -> int:
         cfg.runtime.status_cue = "none"
     if args.backend:
         # Explicit backend override; must be a valid backend name.
-        if args.backend not in ("cuda", "rocm", "vulkan", "metal", "cpu"):
-            print(f"error: --backend must be one of cuda, rocm, vulkan, metal, cpu", file=sys.stderr)
+        if args.backend not in ("cuda", "rocm", "vulkan", "metal", "oci", "cpu"):
+            print(f"error: --backend must be one of cuda, rocm, vulkan, metal, oci, cpu", file=sys.stderr)
             return 2
         cfg.llm.backend = args.backend
     cfg.validate()
@@ -1299,6 +1299,9 @@ def cmd_doctor(args) -> int:
         backend_label = "Vulkan"
     elif has_metal:
         backend_label = "Metal"
+    elif available.get("oci", False):
+        # No traditional GPU; suggest OCI if available
+        backend_label = "OCI"
     else:
         # No GPU; suggest the optimal CPU path based on headroom
         vram = _free_vram_mb()

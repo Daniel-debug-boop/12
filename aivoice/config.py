@@ -414,6 +414,7 @@ _HAS_CUDA: bool | None = None
 _HAS_ROCM: bool | None = None
 _HAS_VULKAN: bool | None = None
 _HAS_METAL: bool | None = None
+_HAS_OCI: bool | None = None  # Oracle Cloud Infrastructure GPU backend
 
 _PROBE_LOCK = object()  # sentinel; real locking happens in _probe_gpu_backends()
 
@@ -423,19 +424,21 @@ def _probe_gpu_backends() -> dict[str, bool]:
 
     Results are cached in module-level globals so the check runs only once.
     """
-    global _HAS_CUDA, _HAS_ROCM, _HAS_VULKAN, _HAS_METAL
-    if _HAS_CUDA is not None:
+    global _HAS_CUDA, _HAS_ROCM, _HAS_VULKAN, _HAS_METAL, _HAS_OCI
+    if _HAS_CUDA is not None and _HAS_OCI is not None:
         return {
             "cuda": _HAS_CUDA,
             "rocm": _HAS_ROCM,
             "vulkan": _HAS_VULKAN,
             "metal": _HAS_METAL,
+            "oci": _HAS_OCI,
         }
 
     _has_cuda_local = False
     _has_rocm_local = False
     _has_vulkan_local = False
     _has_metal_local = False
+    _has_oci_local = False
 
     # CUDA: check pkg-config for cuda libraries
     try:
@@ -474,17 +477,35 @@ def _probe_gpu_backends() -> dict[str, bool]:
     except Exception:
         pass
 
-    _HAS_CUDA, _HAS_ROCM, _HAS_VULKAN, _HAS_METAL = (
+    # OCI: check if OCI SDK is available and credentials are configured
+    try:
+        import subprocess  # noqa: T484
+        # Check if oci CLI is configured
+        out = subprocess.check_output(
+            ["oci", "config", "describe"], stderr=subprocess.DEVNULL
+        )
+        _has_oci_local = True
+    except Exception:
+        # Try importing the oci Python SDK
+        try:
+            import oci  # noqa: F401
+            _has_oci_local = True
+        except ImportError:
+            pass
+
+    _HAS_CUDA, _HAS_ROCM, _HAS_VULKAN, _HAS_METAL, _HAS_OCI = (
         _has_cuda_local,
         _has_rocm_local,
         _has_vulkan_local,
         _has_metal_local,
+        _has_oci_local,
     )
     return {
         "cuda": _HAS_CUDA,
         "rocm": _HAS_ROCM,
         "vulkan": _HAS_VULKAN,
         "metal": _HAS_METAL,
+        "oci": _HAS_OCI,
     }
 
 
@@ -499,6 +520,7 @@ KNOWN_MODEL_FOOTPRINTS: dict[str, int] = {
     "gemma-3-1b-it-Q4_K_M": 806 * 1024 * 1024,  # 806 MB
     "kokoro-v1.0": 354 * 1024 * 1024,  # 354 MB
     "faster-whisper-tiny": 140 * 1024 * 1024,  # ~140 MB
+    "oci-gpu-instance": 1024 * 1024 * 1024,  # 1 GB min for OCI GPU
 }
 
 # Headroom model: total system RAM (bytes) minus model footprints and a safety
@@ -648,7 +670,7 @@ def suggest_llm_backend(
 
     # 3. probe backends
     backends = _probe_gpu_backends()
-    ordered = ["cuda", "rocm", "vulkan", "metal"]
+    ordered = ["cuda", "rocm", "vulkan", "metal", "oci"]
     available = [b for b in ordered if backends.get(b, False)]
 
     # 4. compute headroom
