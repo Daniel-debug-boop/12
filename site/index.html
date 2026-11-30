@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AIVoice — real-time voice, cleaned and corrected on CPU</title>
+    <meta
+      name="description"
+      content="AIVoice denoises, transcribes, corrects names and prices, then speaks into a virtual microphone. Real-time voice on CPU, entirely on your machine."
+    />
+    <meta name="theme-color" content="#05070f" />
+    <meta property="og:title" content="AIVoice — real-time voice on CPU" />
+    <meta
+      property="og:description"
+      content="Denoise → transcribe → glossary-pinned wording → synthesis into a virtual microphone."
+    />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <a class="skip" href="#pipeline">Skip to content</a>
+
+    <header class="nav" id="nav">
+      <a class="brand" href="#top" aria-label="AIVoice home">
+        <span class="brand__mark" aria-hidden="true">
+          <span></span><span></span><span></span><span></span>
+        </span>
+        <span class="brand__name">AIVoice</span>
+      </a>
+      <nav class="nav__links" aria-label="Sections">
+        <a href="#pipeline">Pipeline</a>
+        <a href="#performance">Performance</a>
+        <a href="#glossary">Glossary</a>
+        <a href="#install">Install</a>
+      </nav>
+      <a
+        class="btn btn--small btn--ghost"
+        href="https://github.com/Daniel-debug-boop/KlangPipe"
+        target="_blank"
+        rel="noreferrer"
+        >GitHub <span aria-hidden="true">↗</span></a
+      >
+    </header>
+
+    <main>
+      <section class="hero" id="top">
+        <div class="hero__glow" aria-hidden="true"></div>
+
+        <div class="hero__inner">
+          <div class="hero__copy">
+            <p class="eyebrow"><span class="dot"></span> Real-time voice · CPU only</p>
+            <h1>
+              Speak.<br />
+              Nothing gets <span class="accent">lost</span>.
+            </h1>
+            <p class="lede">
+              AIVoice denoises your microphone, transcribes it, pins every name
+              and price, then speaks the result into any call through a virtual
+              microphone. No GPU. No cloud.
+            </p>
+            <div class="hero__actions">
+              <a class="btn btn--primary" href="#install">Install AIVoice</a>
+              <button class="btn btn--ghost" id="explore" type="button">
+                Explore the pipeline
+              </button>
+            </div>
+            <aside class="stage-card" aria-live="polite">
+            <div class="stage-card__top">
+              <p class="stage-card__kicker" id="stage-kicker">Pipeline overview</p>
+              <span class="stage-card__badge" id="stage-badge">05 stages</span>
+            </div>
+            <h2 id="stage-name">One uninterrupted thought</h2>
+            <p id="stage-detail">
+              Click any glowing stage in the model — or use the numbered bar
+              below — to inspect what runs, what it costs and what it emits.
+            </p>
+            <dl class="stage-card__meta">
+              <div><dt>Latency</dt><dd id="stage-latency">~1.03 s end to end</dd></div>
+              <div><dt>Output</dt><dd id="stage-output">AI_Clean_Mic</dd></div>
+            </dl>
+            <button class="stage-card__reset" id="stage-reset" type="button">
+              Reset view <span aria-hidden="true">⟲</span>
+            </button>
+            </aside>
+          </div>
+
+          <div class="hero-visual">
+            <div class="scene" id="scene">
+              <canvas id="scene-canvas" aria-label="Interactive 3D model of the AIVoice pipeline"></canvas>
+              <div class="scene__fallback" id="scene-fallback" hidden>
+                Interactive 3D needs WebGL. The pipeline is described in the cards below.
+              </div>
+            </div>
+
+            <div class="stage-nav" id="stage-nav" role="tablist" aria-label="Pipeline stages">
+              <button type="button" data-stage="0" role="tab" aria-selected="false"><i>01</i><span>Denoise</span></button>
+              <button type="button" data-stage="1" role="tab" aria-selected="false"><i>02</i><span>Transcribe</span></button>
+              <button type="button" data-stage="2" role="tab" aria-selected="false"><i>03</i><span>Guard</span></button>
+              <button type="button" data-stage="3" role="tab" aria-selected="false"><i>04</i><span>Glossary + LLM</span></button>
+              <button type="button" data-stage="4" role="tab" aria-selected="false"><i>05</i><span>Speak</span></button>
+            </div>
+
+            <p class="scene-hint">
+              <span aria-hidden="true">◈</span> Drag to orbit · scroll to zoom · click a stage
+            </p>
+          </div>
+        </div>
+
+        <dl class="hero__stats">
+          <div>
+            <dt>Speech to first audio</dt>
+            <dd>1.03<span>s</span> <small>p95</small></dd>
+          </div>
+          <div>
+            <dt>First TTS clause</dt>
+            <dd>148<span>ms</span></dd>
+          </div>
+          <div>
+            <dt>Piper real-time factor</dt>
+            <dd>0.039<span>×</span></dd>
+          </div>
+          <div>
+            <dt>GPU required</dt>
+            <dd>None</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="section" id="pipeline">
+        <div class="section__head reveal">
+          <p class="eyebrow">The pipeline</p>
+          <h2>Five stages, one breath.</h2>
+          <p class="lede">
+            Every stage is bounded by a timeout and accepts a barge-in signal that
+            aborts within one token. Nothing waits for the whole sentence.
+          </p>
+        </div>
+        <ol class="pipeline-grid" id="pipeline-grid"></ol>
+      </section>
+
+      <section class="section section--split" id="performance">
+        <div class="section__head reveal">
+          <p class="eyebrow">Measured, not marketed</p>
+          <h2>Fast enough to interrupt.</h2>
+          <p class="lede">
+            The numbers below were measured on a 2 vCPU / 4 GB reference host and
+            are the ones committed in the repository — not an idle-laptop best
+            case.
+          </p>
+          <p class="fineprint">
+            Reproduce them with <code>docs/BENCHMARK.md</code>. Your hardware and
+            call profile will move the absolute values.
+          </p>
+        </div>
+        <div class="perf reveal">
+          <div class="perf__cards">
+            <article><strong>1.03 s</strong><span>last speech sample → first audio, p95</span></article>
+            <article><strong>148 ms</strong><span>first synthesized clause with Piper</span></article>
+            <article><strong>0.039</strong><span>Piper real-time factor, per clause</span></article>
+            <article><strong>916 MB</strong><span>peak RSS on a long turn</span></article>
+          </div>
+          <table class="table">
+            <caption class="sr-only">Stage latency on the reference host</caption>
+            <thead>
+              <tr><th scope="col">Stage</th><th scope="col">Default</th><th scope="col">p50</th><th scope="col">p95</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Denoise</td><td>Spectral gate</td><td>1 ms</td><td>2 ms</td></tr>
+              <tr><td>Speech recognition</td><td>faster-whisper tiny INT8</td><td>1.2 s</td><td>1.4 s</td></tr>
+              <tr><td>Guard</td><td>Fast-skip decision</td><td>0.1 ms</td><td>0.2 ms</td></tr>
+              <tr><td>Language model</td><td>Gemma 3 1B Q4_K_M</td><td>1.8 s</td><td>2.0 s</td></tr>
+              <tr><td>Synthesis</td><td>Piper medium ONNX</td><td>0.4 s</td><td>0.5 s</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section" id="glossary">
+        <div class="section__head reveal">
+          <p class="eyebrow">Glossary that learns</p>
+          <h2>It already knows the misspellings in your logs.</h2>
+          <p class="lede">
+            Names and prices are masked before the language model sees them and
+            restored afterwards. If the model drops a mask, the rewrite is
+            rejected and the corrected transcript is spoken instead — a fact
+            never silently disappears.
+          </p>
+        </div>
+        <div class="glossary-layout">
+          <div class="terminal reveal">
+            <div class="terminal__bar">
+              <span></span><span></span><span></span>
+              <em>aivoice glossary suggest</em>
+            </div>
+            <pre><code><span class="c-dim">$ aivoice glossary suggest --from ~/.aivoice/logs</span>
+<span class="c-dim">scanned 37 file(s) · 4.2 MB · 1,204 transcript(s) · 8,112 windows scored</span>
+
+  <span class="c-dim">kind</span>      <span class="c-cyan">canonical</span>          <span class="c-cyan">spelling</span>         <span class="c-dim">score</span>  seen
+  variant   <span class="c-lime">Kubernetes</span>         kuberneddies     0.82     6
+  new term  <span class="c-lime">Halcyon Freight</span>    Halcyon Freight     —      4
+
+<span class="c-dim"># example output; add what you recognise, nothing is edited for you</span></code></pre>
+          </div>
+          <div class="glossary-copy reveal">
+            <h3>Two kinds of suggestion</h3>
+            <p>
+              <strong>Variants</strong> are windows that scored just below the
+              auto-correct threshold. <strong>New terms</strong> are repeated
+              proper nouns the glossary does not know at all.
+            </p>
+            <h3>Built for months of logs</h3>
+            <p>
+              Corpus-filler windows are skipped before scoring and canonical
+              terms are indexed by character trigrams, so a 3,000-transcript
+              corpus scored in under two seconds here.
+            </p>
+            <ul class="checks">
+              <li><span aria-hidden="true">✓</span> <code>--max-files</code> and <code>--max-mb</code> bound or widen a scan</li>
+              <li><span aria-hidden="true">✓</span> the scan summary reports files, bytes, transcripts and time</li>
+              <li><span aria-hidden="true">✓</span> weekdays, months and already-fixed spellings are filtered out</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="section section--privacy" id="privacy">
+        <div class="section__head reveal">
+          <p class="eyebrow">Local by construction</p>
+          <h2>Your voice never leaves the machine.</h2>
+        </div>
+        <div class="privacy-grid reveal">
+          <article>
+            <span class="privacy__icon" aria-hidden="true">◎</span>
+            <h3>Models on disk</h3>
+            <p>Whisper, Gemma and Piper run locally. There is no account and no hosted endpoint in the audio path.</p>
+          </article>
+          <article>
+            <span class="privacy__icon" aria-hidden="true">▣</span>
+            <h3>Facts survive the rewrite</h3>
+            <p>Names, prices and times are masked as <code>[[T0]]</code> tokens. A dropped mask cancels the rewrite instead of losing the fact.</p>
+          </article>
+          <article>
+            <span class="privacy__icon" aria-hidden="true">⌁</span>
+            <h3>You own the logs</h3>
+            <p>Saved transcripts and metrics stay in your data directory. <code>aivoice support</code> writes a redacted bundle, no audio or transcripts.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="section section--install" id="install">
+        <div class="section__head reveal">
+          <p class="eyebrow">Quick start</p>
+          <h2>Running in three commands.</h2>
+          <p class="lede">
+            Linux with PipeWire or PulseAudio. macOS and WSL2 can run the
+            pipeline; the one-shot installer targets Linux.
+          </p>
+        </div>
+        <ol class="steps reveal">
+          <li>
+            <div class="steps__num">01</div>
+            <div>
+              <h3>Install without root</h3>
+              <p>Checks PipeWire, ffmpeg, PortAudio and Python before changing anything.</p>
+            </div>
+            <button class="copy" type="button" data-copy="bash scripts/install.sh">Copy</button>
+            <pre><code>bash scripts/install.sh</code></pre>
+          </li>
+          <li>
+            <div class="steps__num">02</div>
+            <div>
+              <h3>Pick devices and verify</h3>
+              <p>A real wizard: enumerates devices, synthesizes a test phrase, makes one real LLM call.</p>
+            </div>
+            <button class="copy" type="button" data-copy="aivoice setup">Copy</button>
+            <pre><code>aivoice setup</code></pre>
+          </li>
+          <li>
+            <div class="steps__num">03</div>
+            <div>
+              <h3>Join the call</h3>
+              <p>Select <code>AI_Clean_Mic</code> in your call app and speak normally.</p>
+            </div>
+            <button class="copy" type="button" data-copy="aivoice run --profile fast_call">Copy</button>
+            <pre><code>aivoice run --profile fast_call</code></pre>
+          </li>
+        </ol>
+        <div class="install__notes reveal">
+          <p>
+            No microphone or audio server? <code>aivoice setup --simulate
+            --non-interactive</code> runs the whole flow against deterministic
+            fakes.
+          </p>
+          <p>
+            Models are about 0.95 GB. The core is MIT; the default Piper engine is
+            GPL-3.0 — see <code>docs/LEGAL.md</code>.
+          </p>
+        </div>
+      </section>
+
+      <section class="cta">
+        <div class="cta__inner reveal">
+          <p class="eyebrow">Open source</p>
+          <h2>Put your real voice in the call.</h2>
+          <p class="lede">Clone it, measure it on your own hardware, and pin the names it keeps missing.</p>
+          <div class="hero__actions">
+            <a class="btn btn--primary" href="https://github.com/Daniel-debug-boop/KlangPipe" target="_blank" rel="noreferrer">View on GitHub</a>
+            <a class="btn btn--ghost" href="https://github.com/Daniel-debug-boop/KlangPipe#readme" target="_blank" rel="noreferrer">Read the docs</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="footer__brand">
+        <span class="brand__mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+        <span>AIVoice · KlangPipe</span>
+      </div>
+      <p>Real-time voice on CPU. MIT licensed core.</p>
+      <nav aria-label="Footer">
+        <a href="https://github.com/Daniel-debug-boop/KlangPipe">GitHub</a>
+        <a href="https://github.com/Daniel-debug-boop/KlangPipe/blob/main/docs/LEGAL.md">License</a>
+        <a href="https://github.com/Daniel-debug-boop/KlangPipe/blob/main/docs/BENCHMARK.md">Benchmarks</a>
+      </nav>
+    </footer>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
