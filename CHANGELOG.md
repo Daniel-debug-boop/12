@@ -8,6 +8,19 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **`scripts/install_system.sh`**: the LLM engine is no longer a 20-minute
+  compile by default. The installer reuses a `llama-cpp-python` wheel built by an
+  earlier run, then tries a prebuilt wheel from the official llama.cpp index
+  (libc-aware: the index's `linux_x86_64` 0.3.x wheels are musl builds and are
+  rejected on glibc hosts), and compiles only as a last resort while keeping the
+  wheel in `~/.cache/aivoice/wheels`. New flags: `--with-llm` (ensure the engine,
+  compile if needed), `--llm-from-source` (force a compile), `--no-llm`,
+  `--cache DIR`, `--jobs N`, `--dry-run`, and `--prepack DIR` which writes a
+  portable offline bundle (dependency wheels for core, Piper and the LLM
+  engine, the LLM wheel, model weights, `install-offline.sh`, `MANIFEST.json` +
+  `sha256sums.txt`) that `--from-prepackage DIR` installs after verifying its
+  checksums. The installer also records Gemma Terms of Use acceptance for
+  `aivoice download` so a one-shot install completes unattended.
 - **Simulated microphone** (`aivoice.audio.sim.SimulatedMic`): feeds a WAV or a
   locally synthesised 120 s cadence into the live pipeline at wall-clock pace,
   so the real VAD/denoise/STT/TTS threads run on a machine without `/dev/snd`.

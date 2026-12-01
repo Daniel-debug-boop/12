@@ -160,12 +160,41 @@ bash scripts/virtual_mic.sh on
 aivoice run --profile fast_call
 ```
 
-To install with the optional LLM compiler step, use `./scripts/install_system.sh
---with-llm` instead. Or use the one-shot installer for the fast path:
+Or use the one-shot installer for the fast path:
 
 ```bash
 ./scripts/install_system.sh
 ```
+
+### LLM engine: no 20-minute compile, and an offline bundle
+
+`llama-cpp-python` has no PyPI wheel, so `--with-llm` used to mean a 5-20 minute
+CPU build. The installer resolves it in tiers instead: a wheel it built earlier
+from `~/.cache/aivoice/wheels`, then a prebuilt wheel from the official
+llama.cpp index (libc-aware - the index's `linux_x86_64` 0.3.x wheels are musl
+builds and are rejected on glibc hosts), and only then a compile. The wheel it
+builds is cached, so the next install takes seconds.
+
+```bash
+./scripts/install_system.sh                 # deps, models, LLM engine if a wheel exists
+./scripts/install_system.sh --with-llm      # ensure the LLM engine, compiling if needed
+./scripts/install_system.sh --llm-from-source   # force a compile
+./scripts/install_system.sh --dry-run       # show every step, change nothing
+```
+
+**Prepack for other machines.** Build the slow parts once, then ship them:
+
+```bash
+./scripts/install_system.sh --prepack dist/aivoice-bundle
+# ...copy dist/aivoice-bundle to the target, then:
+bash dist/aivoice-bundle/install-offline.sh /opt/aivoice
+```
+
+The bundle holds every dependency wheel (core + Piper + the LLM engine's own
+dependencies), the compiled LLM wheel, the model weights, an offline installer
+and a `MANIFEST.json` + `sha256sums.txt`. It needs no network and no compiler on
+the target; `--from-prepackage DIR` installs one into the current checkout after
+verifying its checksums.
 
 ---
 
@@ -559,7 +588,7 @@ aivoice/
 ├── errors.py            # typed exceptions
 └── logging_setup.py
 scripts/
-├── install_system.sh    # one-shot installer
+├── install_system.sh    # one-shot installer + cached/prebuilt LLM wheel + --prepack
 ├── virtual_mic.sh       # sink + remap source + systemd unit
 ├── release.sh           # build sdist + wheel + SHA256SUMS
 ├── verify_release.py    # packaging preflight for the source tree and artifacts

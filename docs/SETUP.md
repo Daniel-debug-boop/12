@@ -11,6 +11,15 @@ aivoice setup               # devices + TTS/LLM checks, write the config
 
 `aivoice run --profile fast_call` starts the pipeline afterwards.
 
+If you also want the LLM rewrite stage, `scripts/install_system.sh` installs it
+without the 5-20 minute source build: it reuses a wheel it built earlier, then
+tries a prebuilt wheel from the official llama.cpp index, and only compiles as a
+last resort (`--with-llm` guarantees the engine, `--llm-from-source` forces the
+compile). `--prepack DIR` turns the result into an offline bundle for other
+machines, and `--from-prepackage DIR` installs from one after verifying its
+checksums. See
+[the README](../README.md#llm-engine-no-20-minute-compile-and-an-offline-bundle).
+
 > There is **no distro package, AppImage or Flatpak yet**. `scripts/install.sh`
 > is the supported install path; a native package is future work. Nothing here
 > requires root except installing missing system libraries, and the script tells
