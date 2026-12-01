@@ -91,19 +91,34 @@ def _find_condition_audio(audio_dir: Path) -> dict[str, np.ndarray]:
     return out
 
 
-def _transcribe(audio: np.ndarray) -> str | None:
-    """Optional STT via faster-whisper; returns None if unavailable."""
+MODEL_CACHE: dict[str, object] = {}
+
+
+def _get_model():
+    """Load (and cache) the Whisper model once per process/benchmark run."""
     try:
         from faster_whisper import WhisperModel
-    except Exception:  # noqa: BLE001
-        return None
+    except Exception as exc:
+        raise RuntimeError("faster-whisper is not installed") from exc
     model_name = os.environ.get("AIVOICE_BENCH_STT_MODEL", "tiny")
+    if model_name not in MODEL_CACHE:
+        MODEL_CACHE[model_name] = WhisperModel(model_name, device="cpu", compute_type="int8")
+    return MODEL_CACHE[model_name]
+
+
+def _transcribe(audio: np.ndarray) -> str | None:
+    """STT via faster-whisper; returns None only if unavailable.
+
+    Real STT errors are re-raised so they surface in the run report instead of
+    being silently swallowed.
+    """
     try:
-        model = WhisperModel(model_name, device="cpu", compute_type="int8")
-        segments, _ = model.transcribe(audio.astype("float32"), beam_size=1)
-        return " ".join(s.text for s in segments).strip()
+        import faster_whisper  # noqa: F401
     except Exception:  # noqa: BLE001
         return None
+    model = _get_model()
+    segments, _ = model.transcribe(audio.astype("float32"), beam_size=1)
+    return " ".join(s.text for s in segments).strip()
 
 
 def run_condition(
