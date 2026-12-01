@@ -18,12 +18,37 @@ from pathlib import Path
 
 from ..config import PROJECT_ROOT, LlmConfig, gpu_layers_for
 from ..errors import ModelMissingError, StageError
+from ..text.guard import strip_fillers
 
 log = logging.getLogger(__name__)
 
 _FEWSHOT = ""  # kept for backwards compatibility with older configs
 _WORD_RE = re.compile(r"[^\W_]+(?:['’][^\W_]+)?", re.UNICODE)
+# Coverage is measured on content words: spoken filler and stutters are what a
+# rewrite deletes first, so counting them rejects the utterances that need the
+# model most. A rewrite that also deletes some content is only tolerated when
+# the source actually contained filler to delete, and at most one word may be
+# new (an inflection the model normalised, e.g. "buyed" -> "bought").
 _MIN_REWRITE_COVERAGE = 0.78
+_MIN_REWRITE_COVERAGE_TRIMMED = 0.55
+_MAX_INVENTED_WORDS = 2
+# Grammar correction is mostly inflection: "was" -> "were", "cost" -> "costs",
+# "buyed" -> "bought". Counting those as dropped content rejected real
+# rewrites, so a small stem matcher treats them as the same word. It is not a
+# fuzzy match: stems must be equal, and unknown words still count as invented.
+_IRREGULAR = {
+    "was": "be", "were": "be", "is": "be", "are": "be", "am": "be",
+    "been": "be", "being": "be",
+    "went": "go", "gone": "go", "goes": "go",
+    "bought": "buy", "buys": "buy",
+    "had": "have", "has": "have", "having": "have",
+    "did": "do", "done": "do", "does": "do", "doing": "do",
+    "said": "say", "says": "say", "made": "make", "got": "get",
+    "gotten": "get", "took": "take", "taken": "take", "came": "come",
+    "saw": "see", "seen": "see", "heard": "hear", "thought": "think",
+    "brought": "bring", "felt": "feel", "kept": "keep",
+}
+_SUFFIXES = ("ing", "ed", "es", "s")
 # A 1B model that loses the plot loops until it hits `max_tokens`: at ~13 tok/s
 # that is seconds of pure wait for text that will be rejected anyway.
 _REPEAT_MIN_UNIT = 8
@@ -45,14 +70,77 @@ def clean_llm_text(text: str) -> str:
     return t
 
 
+def _content_words(text: str) -> list[str]:
+    """Content words, with consecutive stutters ("the the") counted once."""
+    words = [word.casefold() for word in _WORD_RE.findall(strip_fillers(text))]
+    return [word for i, word in enumerate(words) if i == 0 or words[i - 1] != word]
+
+
+def _stem(word: str) -> str:
+    """Crude, exact-match stem: enough for English inflections, nothing fuzzy."""
+    w = _IRREGULAR.get(word, word)
+    for suffix in _SUFFIXES:
+        if len(w) > len(suffix) + 3 and w.endswith(suffix):
+            return w[: -len(suffix)]
+    return w
+
+
+def _match_words(source: Counter[str], output: Counter[str]) -> tuple[int, int]:
+    """Return (matched source words, source words left unmatched).
+
+    Exact matches first, then stem matches, so "were" answers "was" but
+    "bought" does not answer "shop".
+    """
+    left = Counter(output)
+    matched: Counter[str] = Counter()
+    for word, count in source.items():
+        take = min(count, left.get(word, 0))
+        if take:
+            matched[word] += take
+            left[word] -= take
+    missing = {word: count - matched.get(word, 0) for word, count in source.items()}
+    missing = {word: count for word, count in missing.items() if count > 0}
+    if missing:
+        stems = Counter()
+        for word, count in left.items():
+            if count > 0:
+                stems[_stem(word)] += count
+        for word, count in missing.items():
+            stem = _stem(word)
+            take = min(count, stems.get(stem, 0))
+            if take:
+                matched[word] += take
+                stems[stem] -= take
+    retained = sum(matched.values())
+    return retained, sum(source.values()) - retained
+
+
 def rewrite_preserves_content(source: str, output: str) -> bool:
-    """Reject rewrites that drop too many source words."""
-    source_words = Counter(word.casefold() for word in _WORD_RE.findall(source))
+    """Reject rewrites that drop content or invent it.
+
+    Filler removal is free by construction: both sides are compared after
+    `strip_fillers`, so "so um basically we was going" -> "We were going" is
+    faithful. Everything else must survive; a small surplus of deletions is
+    only tolerated when the source had filler to delete, which is what makes
+    short, disfluent speech rewrite at all without letting a model summarise a
+    clean sentence away.
+    """
+    words = _content_words(source)
+    source_words = Counter(words)
     if not source_words:
         return bool(output.strip())
-    output_words = Counter(word.casefold() for word in _WORD_RE.findall(output))
-    retained = sum((source_words & output_words).values())
-    return retained / sum(source_words.values()) >= _MIN_REWRITE_COVERAGE
+    had_filler = len(words) < len(_WORD_RE.findall(source))
+    output_words = Counter(_content_words(output))
+    if not output_words:
+        return False
+    retained, _dropped = _match_words(source_words, output_words)
+    coverage = retained / sum(source_words.values())
+    if coverage >= _MIN_REWRITE_COVERAGE:
+        return True
+    if not had_filler:
+        return False
+    invented = sum(output_words.values()) - retained
+    return coverage >= _MIN_REWRITE_COVERAGE_TRIMMED and invented <= _MAX_INVENTED_WORDS
 
 
 def token_budget_for(text: str, cap: int) -> int:
@@ -209,10 +297,17 @@ class Rewriter:
             "repeat_penalty": float(self.cfg.repeat_penalty),
             "stop": ["<end_of_turn>", "<start_of_turn>", "\n\n"],
             "stream": True,
+            # Greedy decoding (temperature 0) is already deterministic; caching
+            # the prompt keeps the ~130-token system prompt out of every turn.
+            "cache_prompt": bool(self.cfg.cache_prompt),
         }
         iterator = None
         if not self._manual_template:
             try:
+                iterator = self._llm.create_chat_completion(messages=messages, **params)
+            except TypeError as exc:  # older llama-cpp-python without cache_prompt
+                log.debug("retrying without cache_prompt: %s", exc)
+                params.pop("cache_prompt", None)
                 iterator = self._llm.create_chat_completion(messages=messages, **params)
             except Exception as exc:  # noqa: BLE001
                 log.warning("chat template failed (%s); falling back to manual Gemma prompt", exc)

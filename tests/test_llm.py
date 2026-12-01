@@ -40,6 +40,28 @@ def test_rewrite_content_guard_allows_punctuation_and_small_grammar_edits():
     assert rewrite_preserves_content(source, rewrite)
 
 
+def test_rewrite_content_guard_accepts_filler_heavy_speech():
+    """Filler and stutters are what a rewrite deletes; they are not content."""
+    source = "so um basically we was going to the the shop yesterday and it cost too much money you know"
+    rewrite = "We were going to the shop yesterday, and it cost too much money."
+
+    assert rewrite_preserves_content(source, rewrite)
+
+
+def test_rewrite_content_guard_treats_inflections_as_the_same_word():
+    source = "So basically we was going to the shop, and it cost too much money."
+    rewrite = "So basically, we were going to the shop. It costs too much money."
+
+    assert rewrite_preserves_content(source, rewrite)
+
+
+def test_rewrite_content_guard_still_rejects_invented_detail():
+    source = "the meeting is at noon on friday"
+    rewrite = "The meeting is scheduled for Friday at 2 p.m."
+
+    assert not rewrite_preserves_content(source, rewrite)
+
+
 def test_rewrite_token_budget_scales_with_the_input():
     """Each spare token costs ~77 ms of worst-case wait at ~13 tok/s."""
     from aivoice.stages.llm import token_budget_for

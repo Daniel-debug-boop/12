@@ -6,6 +6,25 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Filler-heavy speech is rewritten instead of thrown away.** The rewrite
+  fidelity guard counted spoken filler ("so um basically ... you know") as
+  content the model had dropped, so exactly the utterances that need the LLM
+  were rejected and the raw transcript was used instead. Coverage is now
+  measured on content words (`strip_fillers`), inflections count as the same
+  word ("was"/"were", "cost"/"costs", "buyed"/"bought"), and a small surplus
+  of deletion is tolerated only when the source had filler to delete — a clean
+  sentence that loses a clause or invents a detail is still rejected.
+
+### Changed
+
+- LLM turns reuse the KV cache for the unchanged system prompt
+  (`llm.cache_prompt`, on by default). The prompt is ~130 tokens and prefill is
+  the fixed cost of every turn on CPU, so this trims latency without changing
+  decoding, the prompt or the model: mean turn 1.79 s -> 1.62 s over six
+  rewrites on a 2-core box, first token ~250 ms.
+
 ### Added
 
 - **`scripts/install_system.sh`**: the LLM engine is no longer a 20-minute

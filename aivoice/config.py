@@ -145,6 +145,10 @@ class LlmConfig:
     n_batch: int = 64
     n_threads: int = 2  # 0 => physical cores
     max_tokens: int = 32
+    # Reuse the KV cache for the unchanged system prompt between turns. The
+    # prompt is ~130 tokens and prefill is the largest fixed cost per turn on
+    # CPU, so caching it is the cheapest latency win that costs no quality.
+    cache_prompt: bool = True
     temperature: float = 0.0
     top_p: float = 0.9
     repeat_penalty: float = 1.05

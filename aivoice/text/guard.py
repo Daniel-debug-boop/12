@@ -78,6 +78,33 @@ def normalize(text: str) -> str:
     return text
 
 
+# Only unambiguous fillers are stripped for the rewrite-fidelity check: "so",
+# "like", "right" and "okay" carry meaning in real sentences and stay.
+_COVERAGE_FILLERS = frozenset(
+    {"um", "umm", "uh", "uhh", "erm", "er", "hmm", "hm", "mm", "mhm", "ah",
+     "eh", "oh", "ooh", "basically", "actually"}
+)
+_COVERAGE_PHRASES = ("you know", "i mean", "sort of", "kind of", "you see", "or something")
+_COVERAGE_FILLER_RE = re.compile(
+    r"\b(?:" + "|".join(sorted(_COVERAGE_FILLERS)) + r")\b\s*,?", re.IGNORECASE
+)
+_COVERAGE_PHRASE_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(p) for p in _COVERAGE_PHRASES) + r")\b\s*,?",
+    re.IGNORECASE,
+)
+
+
+def strip_fillers(text: str) -> str:
+    """Remove spoken filler, which a rewrite is *expected* to delete.
+
+    Fidelity checks use this so that "so um we was going" -> "We were going"
+    counts as a faithful rewrite instead of a rewrite that dropped content.
+    """
+    t = _COVERAGE_PHRASE_RE.sub(" ", normalize(text))
+    t = _COVERAGE_FILLER_RE.sub(" ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
 def is_filler(text: str) -> bool:
     t = normalize(text).strip(" .,!?;:")
     if not t:
