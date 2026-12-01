@@ -22,8 +22,10 @@ All notable changes are recorded here. The format follows
 - LLM turns reuse the KV cache for the unchanged system prompt
   (`llm.cache_prompt`, on by default). The prompt is ~130 tokens and prefill is
   the fixed cost of every turn on CPU, so this trims latency without changing
-  decoding, the prompt or the model: mean turn 1.79 s -> 1.62 s over six
-  rewrites on a 2-core box, first token ~250 ms.
+  decoding, the prompt or the model. Measured on the 2-core reference box, 12
+  rewrites per setting: mean warm turn 1.65 s -> 1.41 s. Decoding still
+  dominates and the box is noisy (+-0.2 s run to run), so treat this as a
+  ~15% trim, not a transformation.
 
 ### Added
 
