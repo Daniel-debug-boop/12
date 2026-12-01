@@ -41,8 +41,32 @@ def clean_transcript(text: str) -> str:
     t = re.sub(r"\s+", " ", t)
     t = re.sub(r"\s+([,.;:!?])", r"\1", t)
     t = re.sub(r"([,.;:!?])(?=[A-Za-z])", r"\1 ", t)
-    # Whisper sometimes emits a leading space or quote artefacts.
     return t.strip(" \t\"“”")
+
+
+def _normalize_audio(x: np.ndarray, target_rms_db: float = -20.0) -> np.ndarray:
+    """DC-remove and RMS-normalise so whisper sees a stable level.
+
+    Whisper's decoder is very sensitive to input level: a quiet clip can
+    transcribe as silence or hallucination. The pipeline's denoise stage
+    already AGCs, but normalising here also covers `aivoice transcribe` on raw
+    files and any caller that bypasses denoise.
+    """
+    x = np.asarray(x, dtype=np.float32).reshape(-1)
+    if x.size == 0:
+        return x
+    # DC removal
+    x = x - np.mean(x)
+    rms = float(np.sqrt(np.mean(x * x) + 1e-9))
+    target = 10 ** (target_rms_db / 20.0)
+    gain = target / max(rms, 1e-6)
+    # Clamp gain to avoid amplifying pure noise into clipping.
+    gain = float(min(gain, 10 ** (24.0 / 20.0)))
+    y = x * gain
+    peak = float(np.max(np.abs(y))) if y.size else 0.0
+    if peak > 0.99:
+        y = y * (0.99 / peak)
+    return y.astype(np.float32)
 
 
 class Transcriber:
@@ -51,7 +75,6 @@ class Transcriber:
         self.glossary_prompt = glossary_prompt
         self._model: Any = None
 
-    # ------------------------------------------------------------------ #
     def _resolve_model(self) -> str:
         p = Path(self.cfg.model)
         p = p if p.is_absolute() else PROJECT_ROOT / p
@@ -61,7 +84,7 @@ class Transcriber:
             return self.cfg.model  # faster-whisper downloads from HF
         raise ModelMissingError(
             f"STT model not found: {self.cfg.model}",
-            hint="run `aivoice download` (or set stt.model to `tiny` to auto-download)",
+            hint="run `aivoice download` (or set stt.model to `base.en` to auto-download)",
         )
 
     def load(self) -> None:
@@ -87,7 +110,6 @@ class Transcriber:
         self.load()
         self.transcribe(np.zeros(8000, dtype=np.float32))
 
-    # ------------------------------------------------------------------ #
     def transcribe(
         self,
         audio: np.ndarray,
@@ -100,21 +122,34 @@ class Transcriber:
         x = np.asarray(audio, dtype=np.float32).reshape(-1)
         if x.size == 0:
             return Transcript("")
+        if self.cfg.normalize_audio:
+            x = _normalize_audio(x, self.cfg.target_rms_db)
         t0 = time.perf_counter()
         lang = language if language is not None else self.cfg.language
         init_prompt = prompt or self.cfg.initial_prompt or self.glossary_prompt
+        # Temperature schedule: a single 0.0 retries nothing. A list lets
+        # faster-whisper retry with higher temperature when a segment fails its
+        # compression-ratio / logprob sanity checks - the main failure mode on
+        # noisy audio.
+        if self.cfg.temperature_fallback:
+            temperature: Any = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
+        else:
+            temperature = 0.0
         try:
             segments, info = self._model.transcribe(
                 x,
                 language=lang,
                 beam_size=max(1, self.cfg.beam_size),
                 best_of=1,
-                temperature=0.0,
-                vad_filter=False,  # we already ran VAD; avoids double trimming
+                temperature=temperature,
+                vad_filter=self.cfg.vad_filter,
                 condition_on_previous_text=self.cfg.condition_on_previous_text,
                 without_timestamps=True,
                 initial_prompt=init_prompt,
                 no_speech_threshold=self.cfg.no_speech_threshold,
+                compression_ratio_threshold=self.cfg.compression_ratio_threshold,
+                log_prob_threshold=self.cfg.log_prob_threshold,
+                prompt_reset_on_temperature=0.5,
             )
             parts: list[str] = []
             logprobs: list[float] = []

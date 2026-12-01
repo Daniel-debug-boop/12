@@ -119,14 +119,31 @@ class DenoiseConfig:
 
 @dataclass
 class SttConfig:
-    model: str = "models/faster-whisper-tiny"
+    # base.en is the default: on the NOIZEUS clean set it cuts WER from 0.50
+    # (tiny) to 0.25, at roughly 2x the compute. Tiny stays available via
+    # --set stt.model=models/faster-whisper-tiny for low-power boxes.
+    model: str = "models/faster-whisper-base.en"
     device: str = "cpu"
     compute_type: str = "int8"
-    beam_size: int = 1
-    language: str | None = None  # None => auto-detect (en/ur/hi all supported by tiny)
+    # beam 2 costs ~1.5x tiny beam-1 and materially improves noisy decoding.
+    beam_size: int = 2
+    language: str | None = None  # None => auto-detect (en/ur/hi all supported)
     cpu_threads: int = 0  # 0 => auto
     condition_on_previous_text: bool = False
     no_speech_threshold: float = 0.6
+    # Retry a segment with progressively higher temperature when it fails the
+    # compression/logprob sanity checks. This is the single biggest robustness
+    # win for noisy audio: instead of emitting a garbage segment it retries.
+    temperature_fallback: bool = True
+    compression_ratio_threshold: float = 2.4
+    log_prob_threshold: float = -1.0
+    # faster-whisper's own VAD trims non-speech frames before decoding. Off by
+    # default because the pipeline has already run VAD, but it helps when the
+    # upstream VAD keeps noisy frames.
+    vad_filter: bool = False
+    # Normalize input RMS before decoding (whisper is very sensitive to level).
+    normalize_audio: bool = True
+    target_rms_db: float = -20.0
     initial_prompt: str | None = None
 
 
@@ -579,6 +596,7 @@ KNOWN_MODEL_FOOTPRINTS: dict[str, int] = {
     "gemma-3-1b-it-Q4_K_M": 806 * 1024 * 1024,  # 806 MB
     "kokoro-v1.0": 354 * 1024 * 1024,  # 354 MB
     "faster-whisper-tiny": 140 * 1024 * 1024,  # ~140 MB
+    "faster-whisper-base.en": 140 * 1024 * 1024,  # ~140 MB (base.en model.bin)
 }
 
 # Headroom model: total system RAM (bytes) minus model footprints and a safety

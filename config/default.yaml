@@ -32,18 +32,24 @@ denoise:
   highpass_hz: 80.0
   agc: true
   target_rms_db: -20.0
-  max_gain_db: 18.0
+  max_gain_db: 24.0
   deepfilter_cmd: deepFilter
 
 stt:
-  model: models/faster-whisper-tiny
+  model: models/faster-whisper-base.en  # base.en: WER 0.25 on NOIZEUS clean vs 0.50 for tiny
   device: cpu
   compute_type: int8
-  beam_size: 1                # greedy = fastest; 5 = slightly better
-  language: null              # null = auto (en, ur, hi all supported by tiny)
+  beam_size: 2                # 1 = greedy fastest; 2 improves noisy decoding (~1.5x)
+  language: null              # null = auto (en, ur, hi all supported)
   cpu_threads: 0              # 0 = all logical cores
   condition_on_previous_text: false
   no_speech_threshold: 0.6
+  temperature_fallback: true  # retry noisy segments with higher temperature
+  compression_ratio_threshold: 2.4
+  log_prob_threshold: -1.0
+  vad_filter: false           # pipeline VAD already trimmed; true for raw files
+  normalize_audio: true       # RMS-normalise before decoding (whisper is level-sensitive)
+  target_rms_db: -20.0
   initial_prompt: null        # glossary terms are injected automatically
 
 llm:

@@ -1,9 +1,10 @@
 """Resumable, checksum-verified model downloader.
 
-Full footprint including optional Kokoro: ~1.31 GB
+Full footprint including optional Kokoro: ~1.6 GB
     Gemma 3 1B Q4_K_M      806 MB
     Piper voice + config    63 MB  (default, ~10x faster on CPU)
-    Whisper tiny            78 MB
+    Whisper base.en       151 MB  (default STT; better noisy accuracy)
+    Whisper tiny           78 MB  (kept as a low-power fallback)
     Silero VAD int8        0.6 MB
     Kokoro fp32 + voices   354 MB  (optional; separate download)
 
@@ -61,6 +62,19 @@ ARTIFACTS: tuple[Artifact, ...] = (
              "faster-whisper-tiny/tokenizer.json", 2203239),
     Artifact("stt", "whisper vocab", f"{_HF}/Systran/faster-whisper-tiny/resolve/main/vocabulary.txt",
              "faster-whisper-tiny/vocabulary.txt", 459861),
+    # ---- STT: Systran/faster-whisper-base.en (default; better noisy accuracy) ----
+    Artifact("stt", "whisper base.en config", f"{_HF}/Systran/faster-whisper-base.en/resolve/main/config.json",
+             "faster-whisper-base.en/config.json", 2227,
+             "f3bc3821e9fc76a27bae538e11ae5b677dcdd352b4600429ce7951d398569aeb"),
+    Artifact("stt", "whisper base.en weights", f"{_HF}/Systran/faster-whisper-base.en/resolve/main/model.bin",
+             "faster-whisper-base.en/model.bin", 145216508,
+             "2a166925539a16005f14ff328359f9b9adb9dc4fb631bb3b227526862e93e2ef"),
+    Artifact("stt", "whisper base.en tokenizer", f"{_HF}/Systran/faster-whisper-base.en/resolve/main/tokenizer.json",
+             "faster-whisper-base.en/tokenizer.json", 2128466,
+             "929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df"),
+    Artifact("stt", "whisper base.en vocab", f"{_HF}/Systran/faster-whisper-base.en/resolve/main/vocabulary.txt",
+             "faster-whisper-base.en/vocabulary.txt", 422309,
+             "ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf"),
     # ---- VAD: Silero v5 ONNX (uint8) ----
     Artifact("vad", "silero vad", f"{_HF}/onnx-community/silero-vad/resolve/main/onnx/model_uint8.onnx",
              "silero_vad_int8.onnx", 639335,
