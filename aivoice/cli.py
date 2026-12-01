@@ -526,7 +526,8 @@ def cmd_transcribe(args) -> int:
     try:
         tr.load()
         tr.warmup()
-        out = tr.transcribe_file(args.input, sample_rate=cfg.audio.capture_rate)
+        out = tr.transcribe_file(args.input, sample_rate=cfg.audio.capture_rate,
+                                 language=args.language)
     except AIVoiceError as exc:
         return _fail(exc)
     print(json.dumps(out.__dict__, indent=2, ensure_ascii=False))

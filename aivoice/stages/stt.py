@@ -172,11 +172,12 @@ class Transcriber:
             segments=len(parts),
         )
 
-    def transcribe_file(self, path: str | Path, sample_rate: int = 16000) -> Transcript:
+    def transcribe_file(self, path: str | Path, sample_rate: int = 16000, *,
+                        language: str | None = None) -> Transcript:
         from ..audio.io import read_wav
 
         audio, sr = read_wav(path, target_rate=sample_rate)
-        return self.transcribe(audio, sr)
+        return self.transcribe(audio, sr, language=language)
 
 
 __all__ = ["Transcriber", "Transcript", "clean_transcript"]
