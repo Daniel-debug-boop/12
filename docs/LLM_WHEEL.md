@@ -94,6 +94,16 @@ Findings that changed the code, most serious first.
    gone: one job, one wheel, one index file. The wheel itself is built by
    `scripts/build_llm_wheel.sh`, which a developer can also run locally.
 
+## Verified end to end (2026-12-01)
+
+`scripts/build_llm_wheel.sh` was run with `PIP_NO_CACHE_DIR=1` (a real compile,
+not a cached wheel) and produced `llama_cpp_python-0.3.38-py3-none-linux_x86_64.whl`
+(sha256 `f1d069bb09aacde3f53dfdedbf9b0699611c21220b45ab0dc5cb956c6cb63259`).
+The generated `index.txt` passes `sha256sum -c`, and a fresh `python -m venv`
+installs that wheel with `--no-cache-dir` and imports `llama_cpp` as 0.3.38. The
+workflow's build step is therefore known to work before the release exists;
+only the publish step remains to be exercised.
+
 ## Guarantees the installer keeps
 
 - The downloaded wheel is verified against the `sha256` in `index.txt` before it

@@ -2,11 +2,20 @@
   <img src="docs/assets/hero.svg" alt="Animated isometric AIVoice pipeline: microphone, denoise, Whisper STT, Gemma 3 rewrite and Piper TTS feeding a virtual microphone" width="100%" />
 </p>
 
+```
+ █████╗ ██╗██╗   ██╗ ██████╗ ██╗ ██████╗███████╗
+██╔══██╗██║██║   ██║██╔═══██╗██║██╔════╝██╔════╝
+███████║██║██║   ██║██║   ██║██║██║     █████╗
+██╔══██║██║╚██╗ ██╔╝██║   ██║██║██║     ██╔══╝
+██║  ██║██║ ╚████╔╝ ╚██████╔╝██║╚██████╗███████╗
+╚═╝  ╚═╝╚═╝  ╚═══╝   ╚═════╝ ╚═╝ ╚═════╝╚══════╝
+```
+
 <h1 align="center">AIVoice</h1>
 
 <p align="center">
   <b>Real-time voice, on CPU, inside the call.</b><br/>
-  Denoise → speech recognition → glossary-pinned wording → synthesis into a virtual microphone.
+  <sub>Denoise → speech recognition → glossary-pinned wording → synthesis into a virtual microphone.</sub>
 </p>
 
 <p align="center">
@@ -19,12 +28,12 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start-linux">Quick start</a> ·
-  <a href="#architecture">Architecture</a> ·
-  <a href="#key-features">Features</a> ·
-  <a href="#reference-latency">Latency</a> ·
-  <a href="#configuration">Configuration</a> ·
-  <a href="#distribution">Distribution</a>
+  <a href="#quick-start-linux">🚀 Quick start</a> ·
+  <a href="#architecture">🏗️ Architecture</a> ·
+  <a href="#key-features">✨ Features</a> ·
+  <a href="#reference-latency">⏱️ Latency</a> ·
+  <a href="#configuration">⚙️ Configuration</a> ·
+  <a href="#distribution">📦 Distribution</a>
 </p>
 
 > **Project identity:** the repository is **KlangPipe**; the product, Python
@@ -45,7 +54,9 @@ device (BlackHole) for a virtual microphone. On Windows, use WSL2; live audio
 routing needs a reachable host PulseAudio/PipeWire server. A GPU is not
 required, and no audio leaves the machine.
 
-### At a glance
+---
+
+### 📊 At a glance
 
 | | Measured on the 2-vCPU reference | Where it comes from |
 |---|---|---|
@@ -61,7 +72,7 @@ hardware before quoting them.
 
 ---
 
-## Architecture
+## 🏗️ Architecture
 
 ```mermaid
 flowchart LR
@@ -100,7 +111,7 @@ documents the threads, queues and shutdown order.
 
 ---
 
-## Quick Start (Linux)
+## 🚀 Quick Start (Linux)
 
 One install command and a first-run wizard, no root and no hand-built
 virtualenv:
@@ -134,7 +145,7 @@ aivoice setup --simulate --non-interactive
 There is no distro package, AppImage or Flatpak yet; `scripts/install.sh` is the
 supported install path.
 
-### Manual install (developers)
+### 🛠️ Manual install (developers)
 
 ```bash
 # system deps (Ubuntu/Debian)
@@ -166,7 +177,7 @@ Or use the one-shot installer for the fast path:
 ./scripts/install_system.sh
 ```
 
-### LLM engine: no 20-minute compile, and an offline bundle
+### 🧩 LLM engine: no 20-minute compile, and an offline bundle
 
 `llama-cpp-python` has no glibc wheel anywhere: PyPI ships an sdist, and the
 official prebuilt index publishes musl `linux_x86_64` binaries that a glibc host
@@ -214,7 +225,7 @@ verifying its checksums.
 
 ---
 
-## Key Features
+## ✨ Key Features
 
 | Feature | Description |
 |---------|-------------|
@@ -235,7 +246,7 @@ verifying its checksums.
 | **Release gates** | Every PR build runs `scripts/verify_release.py`; the nightly real-model job gates TTS on RTF and first-clause latency. |
 | **No sound card?** | `scripts/stress_simulated_mic.py` drives the real threads from a WAV or the NOIZEUS corpus, with an RSS ceiling. |
 
-### Speech synthesis modes
+### 🗣️ Speech synthesis modes
 
 | Mode | Backend | Recommended use |
 |------|---------|-----------------|
@@ -258,7 +269,7 @@ storytelling, and benchmark before enabling it. See
 
 ---
 
-## Commands
+## 🧰 Commands
 
 ```bash
 aivoice run --profile fast_call  # live pipeline without the optional LLM build
@@ -288,7 +299,7 @@ aivoice privacy            # what this install stores; --purge deletes it
 aivoice support            # redacted diagnostics bundle for a support ticket
 ```
 
-### Simulated microphone (no sound card)
+### 🎧 Simulated microphone (no sound card)
 
 Run the real VAD → denoise → STT → TTS threads against a WAV or the real
 NOIZEUS corpus, with hardware-tiered memory ceilings and per-stream admission,
@@ -326,7 +337,7 @@ For a reproducible Discord/live-voice test and acceptance checklist, see
 
 ---
 
-## Configuration
+## ⚙️ Configuration
 
 Precedence (highest last):
 
@@ -360,7 +371,7 @@ synthesizes from text and is not live audio-to-audio voice cloning.
 
 ---
 
-## Virtual Microphone (PulseAudio / PipeWire)
+## 🎛️ Virtual Microphone (PulseAudio / PipeWire)
 
 ```bash
 # Create (idempotent)
@@ -382,7 +393,7 @@ In your app (Zoom, Discord, Meet, Waydroid, Chrome): **select "AI_Clean_Micropho
 
 ---
 
-## Reference latency
+## ⏱️ Reference latency
 
 The following are observed measurements on a 2-vCPU, 3.2 GHz CPU-only
 environment, not performance guarantees. Re-run `aivoice bench` on the target
@@ -414,7 +425,7 @@ the reference tests.
 
 ---
 
-## Glossary (protects facts end-to-end)
+## 📖 Glossary (protects facts end-to-end)
 
 ```json
 {
@@ -478,7 +489,7 @@ and 256 MB in total, and a cap that is hit is printed as a note.
 
 ---
 
-## Push-to-Talk (exact boundaries)
+## 🎯 Push-to-Talk (exact boundaries)
 
 ```bash
 # Built-in: Enter = start, Enter = stop
@@ -495,7 +506,7 @@ No silence detection = no clipping mid-sentence. The moment you release, the utt
 
 ---
 
-## Inbound Translation (other person → your headphones)
+## 🌐 Inbound Translation (other person → your headphones)
 
 ```bash
 aivoice inbound --to Urdu
@@ -505,7 +516,7 @@ Captures the **monitor of your default sink** (what you hear via PulseAudio/Pipe
 
 ---
 
-## Language Packs
+## 📦 Language Packs
 
 ```bash
 aivoice packs install ./ur-en.zip
@@ -517,7 +528,7 @@ A pack is a zip containing `pack.json` + optional `glossary.json`. Only allow-li
 
 ---
 
-## Optional OpenVoice V2 identity mode
+## 🎙️ Optional OpenVoice V2 identity mode
 
 The hybrid configuration keeps Piper as the normal synthesis path and starts an
 optional worker during model warmup. A worker accepts JSON lines on stdin and
@@ -557,7 +568,7 @@ then select it with `--set tts.backend=kokoro`.
 
 ---
 
-## Documentation
+## 📚 Documentation
 
 | Document | What it answers |
 |---|---|
@@ -574,7 +585,7 @@ then select it with `--set tts.backend=kokoro`.
 
 ---
 
-## Project Structure
+## 🗂️ Project Structure
 
 ```
 aivoice/
@@ -639,7 +650,7 @@ models/                  # default downloads (~0.95 GB); Kokoro adds ~354 MB
 
 ---
 
-## Distribution
+## 📦 Distribution
 
 Everything user-writable (models, config, glossary, logs, packs) lives in one
 *data root*: `$AIVOICE_ROOT` if set, else the source checkout when running from
@@ -688,7 +699,7 @@ its model files with `aivoice download --only kokoro`, then select it with
 
 ---
 
-## Why These Models?
+## 🤔 Why These Models?
 
 | Component | Choice | Size | Rationale |
 |-----------|--------|------|-----------|
@@ -701,7 +712,7 @@ its model files with `aivoice download --only kokoro`, then select it with
 
 ---
 
-## Requirements
+## 📋 Requirements
 
 - **Linux** with PulseAudio or PipeWire (tested on Ubuntu 24.04).
 - **Python 3.10–3.13** (3.12 recommended; 3.14 is too new for wheels).
@@ -710,7 +721,7 @@ its model files with `aivoice download --only kokoro`, then select it with
 
 ---
 
-## License
+## ⚖️ License
 
 The source in this repository is MIT: see [`LICENSE`](LICENSE).
 

@@ -35,3 +35,6 @@ models
 
 # Installer state (probe cache, logs) - runtime only
 .aivoice/
+
+# Wheel build output (scripts/build_llm_wheel.sh)
+bundle/
