@@ -254,3 +254,22 @@ def test_free_ram_unknown_returns_zero(monkeypatch):
 
     monkeypatch.setattr("builtins.open", boom)
     assert config_mod._free_ram_mb() == 0
+
+
+def test_llm_backend_validation():
+    cfg = Config()
+    for name in ("auto", "cpu", "cuda", "rocm", "vulkan", "metal", "oci"):
+        cfg.llm.backend = name
+        cfg.validate()  # every accepted name must pass
+    cfg.llm.backend = "opencl"
+    with pytest.raises(ConfigError):
+        cfg.validate()
+
+
+def test_gpu_layers_follow_backend():
+    assert config_mod.gpu_layers_for("cuda") == -1
+    assert config_mod.gpu_layers_for("metal") == -1
+    # A remote GPU cannot hold this process's layers; auto/cpu stay on CPU.
+    assert config_mod.gpu_layers_for("oci") == 0
+    assert config_mod.gpu_layers_for("auto") == 0
+    assert config_mod.gpu_layers_for("cpu") == 0

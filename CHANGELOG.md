@@ -108,8 +108,13 @@ All notable changes are recorded here. The format follows
   start-up). The result is cached behind a real lock — previously a sentinel
   `object()` was documented as a lock and nothing was locked. Cold probe here:
   30 ms.
-- **`aivoice doctor` stops computing a budget it never printed**; the CPU row is
-  the backend `suggest_llm_backend()` returns.
+- **`--backend` now does something.** The flag set an attribute that
+  `LlmConfig` never declared, so it was silently dropped after the doctor row.
+  `llm.backend` is a validated field (`auto|cuda|rocm|vulkan|metal|oci|cpu`) and
+  `Rewriter.load()` passes `n_gpu_layers=-1` for a local GPU, which is the
+  offload that makes a GPU build faster. `oci` keeps layers local on purpose: a
+  remote GPU has to serve the model itself, and the loader says so in one line.
+- **`--backend` help text** lists `oci`.
 
 ### Fixed
 

@@ -16,7 +16,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from ..config import PROJECT_ROOT, LlmConfig
+from ..config import PROJECT_ROOT, LlmConfig, gpu_layers_for
 from ..errors import ModelMissingError, StageError
 
 log = logging.getLogger(__name__)
@@ -126,6 +126,13 @@ class Rewriter:
                 ),
             ) from exc
         threads = self.cfg.n_threads or max(1, min(8, os.cpu_count() or 4))
+        gpu_layers = gpu_layers_for(self.cfg.backend)
+        if self.cfg.backend == "oci":
+            log.info(
+                "llm.backend=oci is a cloud target: this process still runs the "
+                "model locally. Serve it on the OCI GPU instance and point "
+                "llm.model_path at that deployment for remote inference."
+            )
         t0 = time.perf_counter()
         self._llm = Llama(
             model_path=str(self.model_path),
@@ -133,14 +140,17 @@ class Rewriter:
             n_batch=max(32, self.cfg.n_batch),
             n_threads=threads,
             n_threads_batch=threads,
+            n_gpu_layers=gpu_layers,
             verbose=False,
             use_mmap=True,
             use_mlock=False,
         )
         log.info(
-            "LLM loaded: %s (%d threads) in %.0f ms",
+            "LLM loaded: %s (%d threads, %s backend, %d gpu layers) in %.0f ms",
             self.model_path.name,
             threads,
+            self.cfg.backend,
+            gpu_layers,
             (time.perf_counter() - t0) * 1000,
         )
 

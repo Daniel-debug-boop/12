@@ -134,6 +134,11 @@ class SttConfig:
 class LlmConfig:
     enabled: bool = True
     model_path: str = "models/google_gemma-3-1b-it-Q4_K_M.gguf"
+    # Which engine runs the model.  "auto" leaves layer placement alone (CPU),
+    # a concrete local backend offloads to that GPU, and "oci" names the cloud
+    # target for the doctor row — llama.cpp cannot use a remote GPU, so an
+    # OCI selection keeps inference on CPU unless a remote endpoint is set.
+    backend: str = "auto"
     # Tuned for a 2-core CPU: a tight context and token cap stop Gemma 1B Q4
     # from swinging up to 6 s per turn, and 2 threads avoids oversubscription.
     n_ctx: int = 512
@@ -311,6 +316,11 @@ class Config:
         ):
             if not 0.0 <= float(val) <= 1.0:
                 raise ConfigError(f"{name} must be within [0, 1], got {val}")
+        if self.llm.backend not in LLM_BACKENDS:
+            raise ConfigError(
+                f"llm.backend={self.llm.backend!r}",
+                hint="set llm.backend to one of " + "|".join(LLM_BACKENDS),
+            )
         if self.denoise.backend not in ("spectral", "none", "rnnoise", "deepfilter"):
             raise ConfigError(f"denoise.backend={self.denoise.backend!r} invalid")
         if self.tts.backend not in ("piper", "kokoro", "espeak", "command", "none"):
@@ -417,6 +427,22 @@ def _seed_data_root(root: Path | None = None) -> None:
 # Fastest-to-slowest preference.  OCI is last because it is a remote platform:
 # every inference round-trip carries network latency, so a local GPU wins.
 BACKEND_ORDER: tuple[str, ...] = ("cuda", "rocm", "vulkan", "metal", "oci")
+
+# Values accepted by ``llm.backend`` / ``--backend``: ``auto`` plus every probe.
+LLM_BACKENDS: tuple[str, ...] = ("auto", *BACKEND_ORDER, "cpu")
+
+# Backends whose GPU sits in *this* machine (a remote GPU cannot hold our layers).
+LOCAL_GPU_BACKENDS: frozenset[str] = frozenset({"cuda", "rocm", "vulkan", "metal"})
+
+
+def gpu_layers_for(backend: str) -> int:
+    """llama.cpp ``n_gpu_layers`` for a backend name.
+
+    ``-1`` offloads every layer to the local GPU; ``0`` keeps the model on CPU,
+    which is what ``auto`` and ``cpu`` mean.  ``oci`` is a cloud target, so it
+    never offloads here — the remote GPU has to run the model itself.
+    """
+    return -1 if backend in LOCAL_GPU_BACKENDS else 0
 
 _BACKENDS: dict[str, bool] | None = None
 _BACKENDS_LOCK = threading.Lock()

@@ -79,7 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument(
         "--backend",
         default=None,
-        help="LLM backend: cuda|rocm|vulkan|metal|cpu (auto-detected if not set)",
+        help="LLM backend: cuda|rocm|vulkan|metal|oci|cpu (auto-detected if not set)",
     )
 
     ib = sub.add_parser("inbound", parents=[common], help="translate the other person's voice")
