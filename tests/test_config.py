@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import io
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -149,3 +152,105 @@ def test_seed_creates_starter_files(tmp_path: Path, monkeypatch):
 
     raw = json.loads(glossary.read_text(encoding="utf-8"))
     assert raw["terms"] and raw["protected_patterns"]
+
+
+# --------------------------------------------------------------------------- #
+# GPU backend probing, headroom and the licence gate
+# --------------------------------------------------------------------------- #
+
+def test_oci_requires_config_file_and_client(tmp_path: Path, monkeypatch):
+    """OCI needs credentials *and* a client; a bare install is not a backend."""
+    monkeypatch.setattr(config_mod, "_BACKENDS", None)
+    monkeypatch.setenv("OCI_CLI_CONFIG_FILE", str(tmp_path / "missing" / "config"))
+    monkeypatch.setitem(sys.modules, "oci", types.ModuleType("oci"))
+    assert config_mod._probe_gpu_backends(refresh=True)["oci"] is False
+
+    cfg = tmp_path / "config"
+    cfg.write_text("[DEFAULT]\nregion=us-ashburn-1\n", encoding="utf-8")
+    monkeypatch.setenv("OCI_CLI_CONFIG_FILE", str(cfg))
+    assert config_mod._probe_gpu_backends(refresh=True)["oci"] is True
+
+
+def test_oci_can_be_disabled(tmp_path: Path, monkeypatch):
+    cfg = tmp_path / "config"
+    cfg.write_text("[DEFAULT]\nregion=us-ashburn-1\n", encoding="utf-8")
+    monkeypatch.setenv("OCI_CLI_CONFIG_FILE", str(cfg))
+    monkeypatch.setenv("AIVOICE_DISABLE_OCI", "1")
+    monkeypatch.setitem(sys.modules, "oci", types.ModuleType("oci"))
+    assert config_mod._probe_gpu_backends(refresh=True)["oci"] is False
+
+
+def test_suggest_backend_gates_on_terms(monkeypatch):
+    """Without recorded Gemma Terms acceptance no backend may load the model."""
+    monkeypatch.setattr(config_mod, "_BACKENDS", {"oci": True})
+    assert config_mod.suggest_llm_backend(free_vram_mb=0, free_ram_mb=16000) == "cpu"
+    assert (
+        config_mod.suggest_llm_backend(
+            free_vram_mb=0, free_ram_mb=16000, accept_terms=True
+        )
+        == "oci"
+    )
+
+
+def test_suggest_backend_prefers_local_gpu_over_oci(monkeypatch):
+    monkeypatch.setattr(
+        config_mod, "_BACKENDS", {"cuda": True, "oci": True, "metal": False}
+    )
+    assert (
+        config_mod.suggest_llm_backend(
+            free_vram_mb=0, free_ram_mb=16000, accept_terms=True
+        )
+        == "cuda"
+    )
+
+
+def test_suggest_backend_returns_cpu_without_headroom(monkeypatch):
+    monkeypatch.setattr(config_mod, "_BACKENDS", {"cuda": True})
+    assert (
+        config_mod.suggest_llm_backend(
+            free_vram_mb=0, free_ram_mb=10, accept_terms=True
+        )
+        == "cpu"
+    )
+
+
+def test_headroom_subtracts_footprints_and_buffer():
+    # 3686 MB pool - (806 + 354 + 140) MB of models - 256 MB safety buffer.
+    assert config_mod.headroom_budget(2662, 1024, gemma_1b_q4km=True,
+                                      kokoro_82m=True, whispertiny=True) == 2130
+    # The budget grows with the machine instead of being capped at 2662 MB.
+    assert config_mod.headroom_budget(8000, 8000) == 16000 - 256
+
+
+def test_free_ram_fallback_counts_reclaimable_pages(monkeypatch):
+    """Pre-3.14 kernels: MemFree + Buffers + Cached is available, not used."""
+    meminfo = (
+        "MemTotal:       16000000 kB\n"
+        "MemFree:         4000000 kB\n"
+        "Buffers:          500000 kB\n"
+        "Cached:          1500000 kB\n"
+    )
+    real_open = open
+
+    def fake_open(path, *args, **kwargs):
+        if path == "/proc/meminfo":
+            return io.StringIO(meminfo)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", fake_open)
+    assert config_mod._free_ram_mb() == 5859  # 6000000 kB
+
+
+def test_free_ram_reads_memavailable(monkeypatch):
+    """The value column is "  4135176 kB"; int() on it used to raise."""
+    meminfo = "MemTotal:        4194304 kB\nMemAvailable:    4135176 kB\n"
+    monkeypatch.setattr("builtins.open", lambda *a, **k: io.StringIO(meminfo))
+    assert config_mod._free_ram_mb() == 4135176 // 1024
+
+
+def test_free_ram_unknown_returns_zero(monkeypatch):
+    def boom(*_a, **_k):
+        raise OSError("no /proc/meminfo")
+
+    monkeypatch.setattr("builtins.open", boom)
+    assert config_mod._free_ram_mb() == 0

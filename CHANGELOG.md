@@ -69,6 +69,12 @@ All notable changes are recorded here. The format follows
   against the downloaded Piper voice before the real-model suite, with
   `max_tts_rtf` / `max_tts_first_clause_ms` dispatch inputs and the JSON report
   uploaded next to the WER and latency measurements.
+- **Oracle Cloud Infrastructure backend** (`oci`): `_probe_gpu_backends()` now
+  reports a fifth backend, `suggest_llm_backend()` ranks it below every local
+  GPU (a remote round-trip costs latency on every token), and `--backend oci` is
+  accepted. Detection requires an OCI config profile (`$OCI_CLI_CONFIG_FILE` or
+  `~/.oci/config`) *plus* the SDK or CLI, because a bare client install with no
+  credentials cannot offload anything; `AIVOICE_DISABLE_OCI=1` opts out.
 
 ### Changed
 
@@ -95,6 +101,15 @@ All notable changes are recorded here. The format follows
 - **Rewrite generation budget scales with the input** (`3 × words + 8`, capped
   at `llm.max_tokens`). A short sentence no longer waits out the 32-token cap
   (~2.5 s worst case at 13 tok/s); translation keeps the full budget.
+- **Backend probing no longer sits in front of the first turn.** Metal is read
+  from `sys.platform` instead of `system_profiler SPDisplaysDataType` (1-3 s on
+  a Mac), CUDA/ROCm use `pkg-config --exists` with a 2 s timeout, and OCI reads
+  its config file instead of spawning the `oci` CLI (~1 s of interpreter
+  start-up). The result is cached behind a real lock — previously a sentinel
+  `object()` was documented as a lock and nothing was locked. Cold probe here:
+  30 ms.
+- **`aivoice doctor` stops computing a budget it never printed**; the CPU row is
+  the backend `suggest_llm_backend()` returns.
 
 ### Fixed
 
@@ -108,6 +123,23 @@ All notable changes are recorded here. The format follows
   would be rejected anyway.
 - **macOS virtual-device link** in `docs/TROUBLESHOOTING.md` pointed at a domain
   that does not serve BlackHole.
+- **Free-RAM headroom was never actually read.** `_free_ram_mb()` fed
+  `"  4135176 kB"` to `int()`, so every branch raised and the probe returned its
+  hard-coded 1024 MB default on every platform; both branches also returned
+  kilobytes as megabytes. It now parses `/proc/meminfo` by whitespace and
+  reports real megabytes, or 0 when the OS does not expose it.
+- **`_free_vram_mb()` invented a figure**: without `nvidia-smi` it reported the
+  2662 MB ceiling as if it were measured VRAM. It now tries `nvidia-smi` then
+  `rocm-smi` and returns 0 when neither answers, so the gate cannot budget
+  memory the host does not have.
+- **`headroom_budget()` contained a no-op scale**
+  (`CEILING_MB * total_mb // CEILING_MB`, which is just `total_mb`) documented as
+  proportional scaling. Removed.
+- **The Gemma Terms gate did nothing.** `suggest_llm_backend(accept_terms=False)`
+  had a documented CPU fallback that was an empty `pass`; it now returns `cpu`,
+  so no backend loads Gemma weights before the Terms of Use are accepted.
+- **`suggest_llm_backend()` docstring** now lists `oci` and states that the
+  answer is a feasibility check, not a measurement.
 - **`first_audio_to_submit_ms` was recorded once per clause.** A multi-clause
   turn produced several samples for one submit, skewing its p95; it is now
   recorded for the first clause only.

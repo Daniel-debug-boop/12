@@ -343,7 +343,7 @@ def cmd_run(args) -> int:
     if args.backend:
         # Explicit backend override; must be a valid backend name.
         if args.backend not in ("cuda", "rocm", "vulkan", "metal", "oci", "cpu"):
-            print(f"error: --backend must be one of cuda, rocm, vulkan, metal, oci, cpu", file=sys.stderr)
+            print("error: --backend must be one of cuda, rocm, vulkan, metal, oci, cpu", file=sys.stderr)
             return 2
         cfg.llm.backend = args.backend
     cfg.validate()
@@ -1274,14 +1274,7 @@ def cmd_doctor(args) -> int:
     cfg = _cfg(args)
     rows = _doctor_checks(cfg)
     # Add backend detection row
-    from aivoice.config import (
-        suggest_llm_backend,
-        _probe_gpu_backends,
-        KNOWN_MODEL_FOOTPRINTS,
-        headroom_budget,
-        _free_vram_mb,
-        _free_ram_mb,
-    )
+    from aivoice.config import _probe_gpu_backends, suggest_llm_backend
 
     available = _probe_gpu_backends()
     has_cuda = available.get("cuda", False)
@@ -1289,8 +1282,9 @@ def cmd_doctor(args) -> int:
     has_vulkan = available.get("vulkan", False)
     has_metal = available.get("metal", False)
 
+    # Not every subcommand defines --backend, hence getattr with a default.
     if getattr(args, "backend", None):
-        backend_label = getattr(args, "backend").upper()
+        backend_label = getattr(args, "backend").upper()  # noqa: B009
     elif has_cuda:
         backend_label = "CUDA"
     elif has_rocm:
@@ -1303,12 +1297,9 @@ def cmd_doctor(args) -> int:
         # No traditional GPU; suggest OCI if available
         backend_label = "OCI"
     else:
-        # No GPU; suggest the optimal CPU path based on headroom
-        vram = _free_vram_mb()
-        ram = _free_ram_mb()
-        budget = headroom_budget(vram, ram, gemma_1b_q4km=True, kokoro_82m=True, whispertiny=True)
-        suggested = suggest_llm_backend(free_vram_mb=vram, free_ram_mb=ram, accept_terms=True)
-        backend_label = suggested.upper() if suggested != "cpu" else "CPU"
+        # No GPU installed: suggest_llm_backend() reads VRAM/RAM itself and
+        # returns "cpu" unless a backend is installed *and* the headroom fits.
+        backend_label = suggest_llm_backend(accept_terms=True).upper()
 
     rows.append(
         _check(

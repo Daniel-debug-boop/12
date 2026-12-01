@@ -14,6 +14,10 @@ import dataclasses
 import json
 import logging
 import os
+import shutil
+import subprocess
+import sys
+import threading
 import typing as t
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
@@ -410,103 +414,124 @@ def _seed_data_root(root: Path | None = None) -> None:
 # GPU backend probing and VRAM/RAM gating
 # --------------------------------------------------------------------------- #
 
-_HAS_CUDA: bool | None = None
-_HAS_ROCM: bool | None = None
-_HAS_VULKAN: bool | None = None
-_HAS_METAL: bool | None = None
-_HAS_OCI: bool | None = None  # Oracle Cloud Infrastructure GPU backend
+# Fastest-to-slowest preference.  OCI is last because it is a remote platform:
+# every inference round-trip carries network latency, so a local GPU wins.
+BACKEND_ORDER: tuple[str, ...] = ("cuda", "rocm", "vulkan", "metal", "oci")
 
-_PROBE_LOCK = object()  # sentinel; real locking happens in _probe_gpu_backends()
+_BACKENDS: dict[str, bool] | None = None
+_BACKENDS_LOCK = threading.Lock()
+_TRUTHY = frozenset({"1", "true", "yes", "on"})
 
 
-def _probe_gpu_backends() -> dict[str, bool]:
-    """Probe which GPU backends are available at import time.
+def _env_truthy(name: str) -> bool:
+    return (os.environ.get(name) or "").strip().lower() in _TRUTHY
 
-    Results are cached in module-level globals so the check runs only once.
+
+def _pkg_config_exists(*packages: str) -> bool:
+    """True when pkg-config reports at least one of ``packages`` installed.
+
+    ``--exists`` is the cheapest query, and the timeout keeps a wedged
+    pkg-config from stalling start-up.
     """
-    global _HAS_CUDA, _HAS_ROCM, _HAS_VULKAN, _HAS_METAL, _HAS_OCI
-    if _HAS_CUDA is not None and _HAS_OCI is not None:
-        return {
-            "cuda": _HAS_CUDA,
-            "rocm": _HAS_ROCM,
-            "vulkan": _HAS_VULKAN,
-            "metal": _HAS_METAL,
-            "oci": _HAS_OCI,
-        }
+    if shutil.which("pkg-config") is None:
+        return False
+    for pkg in packages:
+        try:
+            subprocess.run(
+                ["pkg-config", "--exists", pkg],
+                timeout=2,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=True,
+            )
+            return True
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return False
 
-    _has_cuda_local = False
-    _has_rocm_local = False
-    _has_vulkan_local = False
-    _has_metal_local = False
-    _has_oci_local = False
 
-    # CUDA: check pkg-config for cuda libraries
-    try:
-        import subprocess  # noqa: T484
-        out = subprocess.check_output(
-            ["pkg-config", "--modversion", "cuda"], stderr=subprocess.DEVNULL
-        )
-        _has_cuda_local = bool(out)
-    except Exception:
-        pass
+def _cuda_available() -> bool:
+    return _pkg_config_exists("cuda") or bool(os.environ.get("CUDA_HOME"))
 
-    # ROCm: check pkg-config for rocm
-    try:
-        import subprocess  # noqa: T484
-        out = subprocess.check_output(
-            ["pkg-config", "--modversion", "rocm"], stderr=subprocess.DEVNULL
-        )
-        _has_rocm_local = bool(out)
-    except Exception:
-        pass
 
-    # Vulkan: check if the download module reports Vulkan availability
+def _rocm_available() -> bool:
+    return _pkg_config_exists("rocm", "hip") or shutil.which("rocminfo") is not None
+
+
+def _vulkan_available() -> bool:
     try:
         from .download import HAS_VULKAN  # type: ignore
-        _has_vulkan_local = HAS_VULKAN
-    except Exception:
-        pass
+    except Exception:  # noqa: BLE001 - a probe must never break config import
+        return False
+    return bool(HAS_VULKAN)
 
-    # Metal: macOS system_profiler scan
+
+def _metal_available() -> bool:
+    """Metal ships with macOS 10.11+, so the platform is the answer.
+
+    The old probe ran ``system_profiler SPDisplaysDataType``, which takes 1-3 s
+    on a Mac and blocked the first LLM turn behind a UI census.
+    """
+    return sys.platform == "darwin"
+
+
+def _oci_available() -> bool:
+    """True when this host can drive Oracle Cloud Infrastructure GPUs.
+
+    OCI is a platform rather than a local device, so presence of a binary proves
+    nothing: offloading needs credentials *and* a client.  Require an OCI config
+    profile (``$OCI_CLI_CONFIG_FILE`` or ``~/.oci/config``) plus either the
+    Python SDK or the CLI.  A bare CLI install with no profile is not a usable
+    backend, and shelling out to ``oci config describe`` costs ~1 s of Python
+    interpreter start-up for an answer a file check gives for free.
+
+    Set ``AIVOICE_DISABLE_OCI=1`` to opt out (e.g. when credentials exist for
+    object storage only and no GPU shapes are in use).
+    """
+    if _env_truthy("AIVOICE_DISABLE_OCI"):
+        return False
     try:
-        import subprocess  # noqa: T484
-        out = subprocess.check_output(
-            ["system_profiler", "SPDisplaysDataType"], stderr=subprocess.DEVNULL
+        configured = os.environ.get("OCI_CLI_CONFIG_FILE") or str(
+            Path.home() / ".oci" / "config"
         )
-        _has_metal_local = "Metal" in out.decode("utf-8", errors="replace")
-    except Exception:
-        pass
-
-    # OCI: check if OCI SDK is available and credentials are configured
+        if not Path(configured).expanduser().is_file():
+            return False
+    except (OSError, RuntimeError, KeyError):
+        return False
     try:
-        import subprocess  # noqa: T484
-        # Check if oci CLI is configured
-        out = subprocess.check_output(
-            ["oci", "config", "describe"], stderr=subprocess.DEVNULL
-        )
-        _has_oci_local = True
-    except Exception:
-        # Try importing the oci Python SDK
-        try:
-            import oci  # noqa: F401
-            _has_oci_local = True
-        except ImportError:
-            pass
+        import oci  # noqa: F401
+    except Exception:  # noqa: BLE001 - a half-installed SDK must not break config
+        return shutil.which("oci") is not None
+    return True
 
-    _HAS_CUDA, _HAS_ROCM, _HAS_VULKAN, _HAS_METAL, _HAS_OCI = (
-        _has_cuda_local,
-        _has_rocm_local,
-        _has_vulkan_local,
-        _has_metal_local,
-        _has_oci_local,
-    )
-    return {
-        "cuda": _HAS_CUDA,
-        "rocm": _HAS_ROCM,
-        "vulkan": _HAS_VULKAN,
-        "metal": _HAS_METAL,
-        "oci": _HAS_OCI,
-    }
+
+def _probe_gpu_backends(*, refresh: bool = False) -> dict[str, bool]:
+    """Return ``{backend: available}``, probed once and cached per process.
+
+    The probe sits in front of the first LLM turn, so it is deliberately free of
+    slow subprocesses.  "Available" means *the host has a working install of the
+    backend*; choosing which one to use is :func:`suggest_llm_backend`'s job.
+    Pass ``refresh=True`` after changing the environment (tests do).
+    """
+    global _BACKENDS
+    if _BACKENDS is not None and not refresh:
+        return dict(_BACKENDS)
+    with _BACKENDS_LOCK:
+        if _BACKENDS is not None and not refresh:  # another thread won the race
+            return dict(_BACKENDS)
+        probed = {
+            "cuda": _cuda_available(),
+            "rocm": _rocm_available(),
+            "vulkan": _vulkan_available(),
+            "metal": _metal_available(),
+            "oci": _oci_available(),
+        }
+        _BACKENDS = probed
+        log.debug(
+            "GPU backends detected: %s",
+            ", ".join(name for name, ok in probed.items() if ok) or "none",
+        )
+        return dict(probed)
 
 
 # --------------------------------------------------------------------------- #
@@ -520,7 +545,6 @@ KNOWN_MODEL_FOOTPRINTS: dict[str, int] = {
     "gemma-3-1b-it-Q4_K_M": 806 * 1024 * 1024,  # 806 MB
     "kokoro-v1.0": 354 * 1024 * 1024,  # 354 MB
     "faster-whisper-tiny": 140 * 1024 * 1024,  # ~140 MB
-    "oci-gpu-instance": 1024 * 1024 * 1024,  # 1 GB min for OCI GPU
 }
 
 # Headroom model: total system RAM (bytes) minus model footprints and a safety
@@ -536,8 +560,9 @@ def headroom_budget(
     """Return the effective free VRAM (MB) after accounting for model footprints.
 
     Compares the combined free VRAM + free RAM against known model footprints,
-    with a safety buffer.  The 2662 MB figure is the 4 GB-tier reference ceiling;
-    systems with more memory will have a proportionally larger budget.
+    with a safety buffer.  The budget grows with the machine: the 2662 MB figure
+    quoted in docs/SIMULATED_MIC.md is the 4 GB-tier sim-guard ceiling, not a cap
+    applied here.
 
     Returns
     -------
@@ -545,16 +570,10 @@ def headroom_budget(
         Effective free VRAM in MB that can be used for offloading.  Smaller
         values mean the pipeline will keep more stages on CPU.
     """
-    # Start from the combined free memory pool.
-    total_mb = free_vram_mb + free_ram_mb
-    # 4 GB-tier ceiling reference (the prompt references a 4 GB-tier ceiling of 2662 MB).
-    # Scale the budget proportionally for systems with more than 4 GB.
-    CEILING_MB = 2662
-    if total_mb > CEILING_MB:
-        # Proportionally increase the budget for higher-memory systems.
-        budget = CEILING_MB * total_mb // CEILING_MB
-    else:
-        budget = total_mb
+    # Combined pool: VRAM can hold offloaded layers, free RAM can back weights
+    # that llama.cpp pages in, so both count toward the budget.
+    total_mb = max(0, int(free_vram_mb) + int(free_ram_mb))
+    budget = total_mb
     # Subtract footprints that the user indicated they want to offload.
     if gemma_1b_q4km:
         budget -= KNOWN_MODEL_FOOTPRINTS["gemma-3-1b-it-Q4_K_M"] // (1024 * 1024)
@@ -577,53 +596,63 @@ def headroom_budget(
 def _free_vram_mb() -> int:
     """Best‑effort free VRAM in MB.
 
-    On NVIDIA GPUs with `nvidia-smi` we read the last-known free memory.
-    On AMD/Intel or integrated GPUs we fall back to the 4 GB-tier ceiling.
+    Reads free memory from ``nvidia-smi`` (NVIDIA) or ``rocm-smi`` (AMD).
+    Returns 0 when no GPU tool reports it: an unknown VRAM figure must not be
+    invented, or every caller silently budgets memory the host does not have.
     """
     try:
-        import subprocess  # noqa: T484
         out = subprocess.check_output(
             ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
             stderr=subprocess.DEVNULL,
+            timeout=2,
         )
-        # nvidia-smi returns one line per GPU; take the first.
-        free_mb = int(out.decode().strip().splitlines()[0].strip())
-        return free_mb
-    except Exception:
-        # fall through to the ceiling
+        # One line per GPU; the first device is the one we would offload to.
+        return max(0, int(out.decode().strip().splitlines()[0].strip()))
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        log.debug("nvidia-smi unavailable; trying rocm-smi", exc_info=True)
+    try:
+        out = subprocess.check_output(
+            ["rocm-smi", "--showmeminfo", "vram", "--json"],
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
+        for card in json.loads(out.decode("utf-8", errors="replace")).values():
+            total = int(card.get("VRAM Total Memory (B)") or 0)
+            used = int(card.get("VRAM Total Used Memory (B)") or 0)
+            if total:
+                return max(0, (total - used) // (1024 * 1024))
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
         pass
-    # No nvidia-smi: use the 4 GB-tier ceiling from the prompt
-    return 2662
+    return 0
 
 
 def _free_ram_mb() -> int:
-    """Best‑effort free system RAM in MB (Unix‐only / /proc/meminfo)."""
+    """Best-effort free system RAM in MB, or 0 when unknown.
+
+    Linux only (``/proc/meminfo``); macOS, Windows and restricted containers
+    return 0 rather than inventing a figure.  Fields are parsed by whitespace
+    because the value column reads ``"   4135176 kB"`` — the old
+    ``split(":")[1].strip()`` feed to ``int()`` raised on every line, so the
+    whole probe silently returned its 1024 MB default on every platform.
+    """
     try:
-        with open("/proc/meminfo") as f:
+        with open("/proc/meminfo", encoding="ascii", errors="replace") as f:
             mem = f.read()
-        # MemAvailable is the standard kernel field on modern Linux.
-        for line in mem.splitlines():
-            if line.startswith("MemAvailable:"):
-                kb = int(line.split(":")[1].strip())
-                return kb * 1024 // 1024  # convert to MB
-        # Fallback: estimate from MemTotal - MemFree - Buffers - Cached
-        memtotal = memfreek = buffers = cached = None
-        for line in mem.splitlines():
-            if line.startswith("MemTotal:"):
-                memtotal = int(line.split(":")[1].strip())
-            elif line.startswith("MemFree:"):
-                memfreek = int(line.split(":")[1].strip())
-            elif line.startswith("Buffers:"):
-                buffers = int(line.split(":")[1].strip())
-            elif line.startswith("Cached:"):
-                cached = int(line.split(":")[1].strip())
-        if memtotal is not None and memfreek is not None:
-            available = memtotal - memfreek - (buffers or 0) - (cached or 0)
-            return max(available * 1024 // 1024, 0)
-    except Exception:
-        pass
-    # Cannot determine: return a modest default
-    return 1024
+    except OSError:
+        return 0
+    fields: dict[str, int] = {}
+    for line in mem.splitlines():
+        key, _, rest = line.partition(":")
+        parts = rest.split()
+        if parts and parts[0].isdigit():
+            fields[key.strip()] = int(parts[0])  # kB
+    if "MemAvailable" in fields:  # standard on Linux 3.14+
+        return fields["MemAvailable"] // 1024
+    if "MemFree" in fields:
+        # Older kernels: reclaimable page cache counts as available.
+        reclaimable = fields.get("Buffers", 0) + fields.get("Cached", 0)
+        return (fields["MemFree"] + reclaimable) // 1024
+    return 0
 
 
 # --------------------------------------------------------------------------- #
@@ -642,53 +671,49 @@ def suggest_llm_backend(
     The decision order is:
 
     1. If ``force_cpu`` is true → return ``"cpu"`` unconditionally.
-    2. If ``accept_terms`` is false and the model requires Gemma Terms of Use
-       acceptance → fall back to CPU (the user must explicitly accept the Gemma
-       terms before a GPU offload is considered).
-    3. Probe available GPU backends (CUDA > ROCm > Vulkan > Metal).
-    4. If a GPU backend is found, compare the effective headroom against the
-       model footprints (Gemma 3 1B Q4_K_M = 806 MB, Kokoro-82M = 354 MB).
-    5. If headroom is sufficient for at least the Gemma model, return the
-       fastest available backend name ("cuda", "rocm", "vulkan", or "metal").
-    6. Otherwise fall back to ``"cpu"``.
+    2. If ``accept_terms`` is false → return ``"cpu"``.  The default LLM is
+       Gemma 3, whose weights may only be loaded after an explicit Terms of Use
+       acceptance; without it no backend may load the model.
+    3. Probe installed backends (CUDA > ROCm > Vulkan > Metal > OCI).  OCI ranks
+       last: it is remote, so every token carries network latency.
+    4. Compare the effective headroom against the model footprints (Gemma 3 1B
+       Q4_K_M = 806 MB, Kokoro-82M = 354 MB, faster-whisper-tiny = 140 MB).
+    5. Return the fastest installed backend when headroom covers at least Kokoro
+       (the smallest stage that can usefully be offloaded), else ``"cpu"``.
+
+    Note that this is a *feasibility* answer, not a measurement: it cannot know
+    whether a particular GGUF will fit its context window, so callers should
+    keep a CPU fallback for out-of-memory failures.
 
     Returns
     -------
     str
-        One of ``"cuda"``, ``"rocm"`, ``"vulkan"``, ``"metal"``, or ``"cpu"``.
+        One of ``"cuda"``, ``"rocm"``, ``"vulkan"``, ``"metal"``, ``"oci"``, or
+        ``"cpu"``.
     """
     # 1. explicit CPU override
     if force_cpu:
         return "cpu"
 
-    # 2. licence gate: Gemma 3 requires explicit terms acceptance
+    # 2. licence gate: Gemma 3 requires explicit acceptance of its Terms of Use
     if not accept_terms:
-        # We consider Gemma offloaded only when the user has ticked the terms.
-        # The caller can set ``accept_terms`` after presenting the Gemma Terms
-        # UI; until then we stay on CPU.
-        pass  # will be handled by the fallback logic below
+        return "cpu"
 
-    # 3. probe backends
+    # 3. probe backends (cached after the first call)
     backends = _probe_gpu_backends()
-    ordered = ["cuda", "rocm", "vulkan", "metal", "oci"]
-    available = [b for b in ordered if backends.get(b, False)]
+    available = [b for b in BACKEND_ORDER if backends.get(b, False)]
+    if not available:
+        return "cpu"
 
     # 4. compute headroom
     vram = free_vram_mb if free_vram_mb is not None else _free_vram_mb()
     ram = free_ram_mb if free_ram_mb is not None else _free_ram_mb()
     budget = headroom_budget(vram, ram, gemma_1b_q4km=True, kokoro_82m=True, whispertiny=True)
 
-    # 5. if headroom covers Gemma 1B, we can offload; pick the first available
-    if budget >= KNOWN_MODEL_FOOTPRINTS["gemma-3-1b-it-Q4_K_M"] // (1024 * 1024):
-        return available[0] if available else "cpu"
-
-    # 6. Kokoro alone may still fit
-    kokoro_fits = budget >= KNOWN_MODEL_FOOTPRINTS["kokoro-v1.0"] // (1024 * 1024)
-    if kokoro_fits and available:
-        return available[0] if available else "cpu"
-
-    # 7. fallback
-    return "cpu"
+    # 5. Kokoro is the floor: below its footprint nothing offloads usefully.
+    if budget < KNOWN_MODEL_FOOTPRINTS["kokoro-v1.0"] // (1024 * 1024):
+        return "cpu"
+    return available[0]
 
 
 # --------------------------------------------------------------------------- #
