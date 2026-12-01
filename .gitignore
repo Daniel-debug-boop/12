@@ -32,3 +32,6 @@ site/node_modules/
 # Dropped audio corpora for the simulated-mic harness (NOIZEUS, etc.)
 content/
 models
+
+# Installer state (probe cache, logs) - runtime only
+.aivoice/

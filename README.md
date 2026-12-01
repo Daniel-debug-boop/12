@@ -193,7 +193,10 @@ toolkit. `--wheel-base URL` points the installer at a mirror of the release
 assets; `AIVOICE_LLM_WHEEL_BASE` does the same from the environment.
 
 The `llm-wheel` workflow publishes `<variant>/index.txt` (`<sha256>  <file>`) so
-the installer verifies what it downloads before installing it.
+the installer verifies what it downloads before installing it. Until the
+`llm-wheel-v1` release exists, a default install says so and skips the compile,
+and `--no-compile` stops with the Actions link to click. Step-by-step:
+[`docs/LLM_WHEEL.md`](docs/LLM_WHEEL.md).
 
 **Prepack for other machines.** Build the slow parts once, then ship them:
 
@@ -567,6 +570,7 @@ then select it with `--set tts.backend=kokoro`.
 | [`docs/LEGAL.md`](docs/LEGAL.md) | What GPL Piper and the Gemma Terms mean for distribution |
 | [`docs/LAUNCH_READINESS.md`](docs/LAUNCH_READINESS.md) | What is shipped and verified, and what only the owner can unblock |
 | [`docs/REWRITE_FIDELITY.md`](docs/REWRITE_FIDELITY.md) | Why a rewrite is proven before it is spoken, with the A/B latency and memory numbers |
+| [`docs/LLM_WHEEL.md`](docs/LLM_WHEEL.md) | How the prebuilt LLM wheel is published, what to click for the first build, and the review behind it |
 
 ---
 

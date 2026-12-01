@@ -1,46 +1,46 @@
 name: LLM wheel (no local compile)
 
-# llama-cpp-python has no glibc wheel: PyPI ships only an sdist, and the official
-# prebuilt index publishes musl `linux_x86_64` binaries that a glibc host cannot
-# load. Building it once here and publishing the artefact is what lets
-# `scripts/install_system.sh --no-compile` install in seconds on any machine.
+# Publishes llama-cpp-python for glibc, because no such wheel exists anywhere
+# else: PyPI ships an sdist and the official index serves musl `linux_x86_64`
+# binaries that a glibc host cannot load. `scripts/install_system.sh` reads
+# <variant>/index.txt from the release, so installing needs no compiler.
 #
-#   workflow_dispatch          build and attach to the llm-wheel-v1 release
-#   push tag llm-wheel-v*      same, for a new wheel generation
+# This job builds the CPU wheel only. A CUDA wheel needs the CUDA toolkit at
+# build time, which GitHub-hosted runners do not have: build it on a GPU machine
+# with `scripts/build_llm_wheel.sh --cuda` and upload it to the same release.
 #
-# scikit-build emits `py3-none-linux_x86_64` (no CPython ABI dependency), so one
-# CPU build and one CUDA build cover every supported Python. The installer
-# resolves $LLM_WHEEL_BASE/<variant>/index.txt, where variant is `cpu` or `cuda`.
+# Trigger: Actions -> "LLM wheel (no local compile)" -> Run workflow.
+# Pushing a tag like llm-wheel-v2 publishes to that tag instead.
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "llama-cpp-python version to build"
+        description: "llama-cpp-python version"
         default: "0.3.38"
       release_tag:
-        description: "Release tag the installer looks for"
+        description: "Release to publish to"
         default: "llm-wheel-v1"
   push:
     tags:
       - "llm-wheel-v*"
 
 permissions:
-  contents: write
+  contents: write   # gh release create/upload
 
 concurrency:
   group: llm-wheel-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build (${{ matrix.variant }})
-    runs-on: ubuntu-22.04   # glibc 2.35: runs on current LTS distributions
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: ["cpu", "cuda"]
+  publish:
+    name: Build and publish the CPU wheel
+    runs-on: ubuntu-22.04   # glibc 2.35: loads on current LTS distributions
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      VERSION: ${{ inputs.version || '0.3.38' }}
+      TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag || 'llm-wheel-v1' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
@@ -50,61 +50,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build libgomp1 zlib1g-dev
-      - name: Build the wheel
-        env:
-          VERSION: ${{ inputs.version || '0.3.38' }}
-          VARIANT: ${{ matrix.variant }}
-        run: |
-          set -eu
-          python -m pip install --upgrade pip wheel
-          mkdir -p "dist-$VARIANT"
-          CMAKE_ARGS="-DGGML_NATIVE=OFF -DGGML_OPENMP=ON"
-          if [ "$VARIANT" = "cuda" ]; then
-            # The CUDA runtime libraries travel inside the wheel, so the target
-            # box needs a driver, not a toolkit.
-            CMAKE_ARGS="$CMAKE_ARGS -DGGML_CUDA=on"
-          fi
-          export CMAKE_ARGS
-          python -m pip wheel --no-deps -w "dist-$VARIANT" "llama-cpp-python==$VERSION"
-          ls -l "dist-$VARIANT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
-        with:
-          name: wheel-${{ matrix.variant }}
-          path: dist-${{ matrix.variant }}/*.whl
-          if-no-files-found: error
-
-  publish:
-    name: Publish to ${{ inputs.release_tag || 'llm-wheel-v1' }}
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      TAG: ${{ inputs.release_tag || 'llm-wheel-v1' }}
-    steps:
-      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e881e0000a2f6b54d1  # v4
-        with:
-          path: artifacts
-      - name: Write one index file per variant
-        run: |
-          set -eu
-          for variant in cpu cuda; do
-            mkdir -p "release/$variant"
-            cp "artifacts/wheel-$variant/"*.whl "release/$variant/"
-            ( cd "release/$variant" && sha256sum *.whl > index.txt && cat index.txt )
-          done
-      - name: Create the release if it is missing
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build
+        # scikit-build emits a `py3-none` wheel (no CPython ABI dependency), so
+        # one build covers every supported Python and CPU architecture pairing.
+        run: bash scripts/build_llm_wheel.sh --version "$VERSION" --out "bundle/cpu"
+      - name: Publish the release asset and its index
         run: |
           set -eu
           gh release view "$TAG" >/dev/null 2>&1 || \
             gh release create "$TAG" \
               --title "LLM wheel ${TAG#llm-wheel-}" \
-              --notes "Prebuilt llama-cpp-python wheels for scripts/install_system.sh (cpu + cuda). Attached by the llm-wheel workflow; the installer reads <variant>/index.txt."
-      - name: Upload the assets
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -eu
-          gh release upload "$TAG" release/cpu/* --clobber
-          gh release upload "$TAG" release/cuda/* --clobber
+              --notes "Prebuilt llama-cpp-python for scripts/install_system.sh. \`cpu/index.txt\` lists <sha256>  <file>."
+          gh release upload "$TAG" bundle/cpu/* --clobber

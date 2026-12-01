@@ -132,7 +132,7 @@ jobs:
       - name: Install the package
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[piper]"
+          python -m pip install -e ".[piper]"   # the shipped default TTS engine
       - name: Drive the live pipeline from a simulated microphone
         # No models, no /dev/snd: the simulated mic feeds the real VAD, denoise
         # and queue threads, and the script fails on zero frames or a blown RSS

@@ -35,7 +35,8 @@ WHEEL_CACHE="${AIVOICE_WHEEL_CACHE:-$HOME/.cache/aivoice/wheels}"
 # release asset: the only way to get llama-cpp-python without a local compile,
 # because the official index ships musl binaries for Linux.
 LLM_WHEEL_BASE="${AIVOICE_LLM_WHEEL_BASE:-https://github.com/${AIVOICE_REPO:-Daniel-debug-boop/KlangPipe}/releases/download/llm-wheel-v1}"
-LLM_WHEEL_VERSION="0.3.38"
+LLM_WHEEL_WORKFLOW="https://github.com/${AIVOICE_REPO:-Daniel-debug-boop/KlangPipe}/actions/workflows/llm-wheel.yml"
+PROBE_FILE="$ROOT/.aivoice/llm-wheel-probe"   # remembers a missing release
 
 # The project pins >=0.3.38 when compiling. Prebuilt wheels lag behind, so a
 # compatible wheel at or above this floor is accepted; the version used is shown.
@@ -107,7 +108,7 @@ fi
 
 # A GPU is the difference between a ~1 s rewrite and a ~10 s one, so a box with
 # an NVIDIA driver gets the CUDA wheel unless the caller chose otherwise.
-if [[ "$LLM_KIND" == "cpu" && $WITH_LLM -eq 1 ]] && have nvidia-smi && nvidia-smi -L >/dev/null 2>&1; then
+if [[ "$LLM_KIND" == "cpu" && $WITH_LLM -eq 1 && $NO_LLM -eq 0 ]] && have nvidia-smi && nvidia-smi -L >/dev/null 2>&1; then
   info "NVIDIA GPU detected; selecting the CUDA wheel (override with --metal or a CPU wheel)"
   LLM_KIND="cuda"
 fi
@@ -265,9 +266,11 @@ PY
 # publishes musl `linux_x86_64` builds, which a glibc host cannot load, so this
 # is the path that installs without touching a compiler. The index file lists
 # `<filename> <sha256>` lines; api/variant layout keeps CPU and CUDA apart.
+# Returns 0 with "<url> <digest>" on stdout, 1 when the release/index is not
+# published yet, 2 when it exists but has no wheel for this host.
 find_release_wheel() {
-  local variant="$1" index name digest
-  index="$(curl -fsSL --max-time 20 "$LLM_WHEEL_BASE/$variant/index.txt" 2>/dev/null)" || return 1
+  local variant="$1" index first second name digest
+  index="$(curl -fsSL --max-time 15 "$LLM_WHEEL_BASE/$variant/index.txt" 2>/dev/null)" || return 1
   [[ -n "$index" ]] || return 1
   while read -r first second; do
     [[ -z "$first" || "$first" == \#* ]] && continue
@@ -285,6 +288,36 @@ find_release_wheel() {
       return 0
     fi
   done <<< "$index"
+  return 2
+}
+
+# Download, verify, install. One purpose, so the tier above stays readable.
+install_published_wheel() {
+  local entry="$1" variant="$2" url digest tmp
+  url="${entry% *}"
+  digest="${entry#* }"
+  info "downloading published $variant wheel: $(basename "$url")"
+  tmp="$(mktemp -d)"
+  if ! run curl -fsSL --max-time 600 -o "$tmp/${url##*/}" "$url"; then
+    warn "could not download $url"
+    rm -rf "$tmp"
+    return 1
+  fi
+  if [[ -n "$digest" && "$digest" != "-" ]] && have sha256sum; then
+    if ! printf '%s  %s\n' "$digest" "$tmp/${url##*/}" | sha256sum -c --quiet -; then
+      warn "published wheel checksum mismatch; ignoring it"
+      rm -rf "$tmp"
+      return 1
+    fi
+  fi
+  if install_local_wheel "$tmp/${url##*/}" && verify_llm; then
+    cp -f "$tmp/${url##*/}" "$WHEEL_CACHE/" 2>/dev/null || true
+    rm -rf "$tmp"
+    info "installed the published wheel (no compile)"
+    return 0
+  fi
+  warn "the published wheel does not run on this host ($PLATFORM/$ARCH, $LIBC)"
+  rm -rf "$tmp"
   return 1
 }
 
@@ -321,43 +354,36 @@ install_llm() {
     info "no compatible prebuilt wheel for $PLATFORM/$ARCH ($LIBC, $PYTAG)"
   fi
 
-  # 3. A wheel built once by CI and published as a release asset.
+  # 3. A wheel built once by CI and published as a release asset. Before the
+  # first publish this is simply absent - a normal state, not an error - so the
+  # probe result is remembered and later installs do not re-ask GitHub.
   local variant="$LLM_KIND"
   [[ "$variant" == "metal" ]] && variant="cpu"
-  local entry url digest tmp
-  if [[ $LLM_FROM_SOURCE -eq 0 ]] && entry="$(find_release_wheel "$variant")"; then
-    url="${entry% *}"
-    digest="${entry#* }"
-    info "downloading published wheel (${variant}): $(basename "$url")"
-    tmp="$(mktemp -d)"
-    if run curl -fsSL --max-time 600 -o "$tmp/${url##*/}" "$url"; then
-      if [[ -n "$digest" && "$digest" != "-" ]] && have sha256sum; then
-        if ! printf '%s  %s\n' "$digest" "$tmp/${url##*/}" | sha256sum -c --quiet -; then
-          warn "published wheel checksum mismatch; ignoring it"
-          rm -rf "$tmp"
-          tmp=""
-        fi
-      fi
+  local note="" status=0 entry=""
+  if [[ $LLM_FROM_SOURCE -eq 0 ]]; then
+    if [[ -f "$PROBE_FILE" && $WITH_LLM -eq 0 && $FORCE_LLM -eq 0 ]] \
+       && [[ -z "$(find "$PROBE_FILE" -mmin +1440 2>/dev/null)" ]]; then
+      note="the published-wheel release is not available yet (checked recently)"
     else
-      warn "could not download $url"
-      tmp=""
+      entry="$(find_release_wheel "$variant")" || status=$?
+      case "$status" in
+        0) if install_published_wheel "$entry" "$variant"; then return 0; fi ;;
+        1) note="the published-wheel release does not exist yet"
+           mkdir -p "$(dirname "$PROBE_FILE")"
+           : > "$PROBE_FILE" ;;
+        *) note="the published release has no $variant wheel for $PYTAG" ;;
+      esac
     fi
-    if [[ -n "$tmp" ]]; then
-      if install_local_wheel "$tmp/${url##*/}" && verify_llm; then
-        cp -f "$tmp/${url##*/}" "$WHEEL_CACHE/" 2>/dev/null || true
-        info "installed from the published wheel (no compile)"
-        return 0
-      fi
-      warn "published wheel did not run on this host"
-    fi
-  elif [[ $LLM_FROM_SOURCE -eq 0 ]]; then
-    info "no published $variant wheel for $PYTAG at $LLM_WHEEL_BASE"
   fi
 
   if [[ $NO_COMPILE -eq 1 ]]; then
-    warn "--no-compile given and no usable wheel was found"
-    warn "publish one with the llm-wheel workflow, or drop --no-compile to build locally"
+    warn "--no-compile: ${note:-no usable wheel was found}"
+    warn "build it once from GitHub Actions: $LLM_WHEEL_WORKFLOW -> Run workflow"
+    warn "or build locally with scripts/build_llm_wheel.sh"
     return 1
+  fi
+  if [[ -n "$note" && $WITH_LLM -eq 1 ]]; then
+    info "$note; a local build is cached for next time"
   fi
 
   # Without --with-llm, do not start a 20-minute compile unasked.

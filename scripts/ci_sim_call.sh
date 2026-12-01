@@ -24,20 +24,21 @@ mkdir -p "$(dirname "$REPORT")"
 LOG="$REPORT.log"
 
 echo "==> simulated live call (mode=vad, ${DURATION}s at ${SPEED}x)"
-"$PYTHON" scripts/stress_simulated_mic.py \
+# `if !` rather than `cmd; status=$?`: under `set -e` the shell exits before the
+# status is ever read, so the log that explains the failure was never printed.
+if ! "$PYTHON" scripts/stress_simulated_mic.py \
   --mode vad \
   --source synth \
   --duration "$DURATION" \
   --speed "$SPEED" \
   --ram-mb 2048 \
   --json "$REPORT" \
-  > "$LOG" 2>&1
-status=$?
-tail -n 25 "$LOG"
-if [[ $status -ne 0 ]]; then
-  echo "error: simulated call failed (exit $status)" >&2
-  exit $status
+  > "$LOG" 2>&1; then
+  tail -n 30 "$LOG"
+  echo "error: simulated call failed (full log: $LOG)" >&2
+  exit 1
 fi
+tail -n 10 "$LOG"
 
 # The run must have produced a report that shows audio actually flowed through
 # the pipeline; a zero-frame run would otherwise pass silently.

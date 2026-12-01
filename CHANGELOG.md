@@ -23,6 +23,15 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- **Published-wheel path before the release exists**: the installer treats a
+  missing `llm-wheel-v1` release as a normal state (cached probe, clear note,
+  no compile by default) instead of a failure, and `--no-compile` exits non-zero
+  with the Actions URL to run. The wheel workflow no longer attempts a CUDA
+  build on a runner that has no CUDA toolkit - that build moves to
+  `scripts/build_llm_wheel.sh --cuda` on a GPU machine - and it now honours the
+  pushed tag instead of always publishing to `v1`. The simulated-call script
+  prints its log on failure again (`cmd; status=$?` was unreachable under
+  `set -e`). Details and the full review: [`docs/LLM_WHEEL.md`](docs/LLM_WHEEL.md).
 - **Filler-heavy speech is rewritten instead of thrown away.** The rewrite
   fidelity guard counted spoken filler ("so um basically ... you know") as
   content the model had dropped, so exactly the utterances that need the LLM

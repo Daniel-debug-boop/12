@@ -94,3 +94,20 @@ def test_llm_wheel_resolution_is_libc_aware() -> None:
     assert "WHEEL_CACHE" in text
     assert "install-offline.sh" in text
     assert "sha256sums.txt" in text
+
+
+def test_installer_explains_the_missing_release_instead_of_failing_obscurely() -> None:
+    text = SCRIPT.read_text(encoding="utf-8")
+    # A first run before the wheel is published is a normal state: the message
+    # names the workflow to trigger, and the probe result is cached.
+    assert "LLM_WHEEL_WORKFLOW" in text
+    assert "llm-wheel-probe" in text
+    assert "does not exist yet" in text
+
+
+def test_build_script_builds_what_the_installer_expects() -> None:
+    build = REPO / "scripts" / "build_llm_wheel.sh"
+    assert build.is_file() and build.stat().st_mode & 0o111
+    text = build.read_text(encoding="utf-8")
+    assert "llama-cpp-python==" in text
+    assert "sha256sum" in text and "index.txt" in text
