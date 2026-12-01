@@ -142,7 +142,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     dl = sub.add_parser("download", parents=[common], help="download the models")
-    dl.add_argument("--only", choices=["stt", "vad", "llm", "tts", "kokoro"], default=None)
+    dl.add_argument("--only", choices=["stt", "stt-extra", "vad", "llm", "tts", "kokoro"], default=None)
     dl.add_argument("--force", action="store_true")
     dl.add_argument("--verify", action="store_true")
     dl.add_argument(

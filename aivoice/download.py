@@ -75,6 +75,27 @@ ARTIFACTS: tuple[Artifact, ...] = (
     Artifact("stt", "whisper base.en vocab", f"{_HF}/Systran/faster-whisper-base.en/resolve/main/vocabulary.txt",
              "faster-whisper-base.en/vocabulary.txt", 422309,
              "ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf"),
+    # ---- STT (extra): multilingual base + small.en for noisy/multilingual use ----
+    # Opt-in via `aivoice download --only stt-extra`. These are NOT in the default
+    # download to keep the footprint (~0.95 GB) small; fetch them when you need
+    # non-English transcription (base) or better noisy-audio accuracy (small.en,
+    # ~2.3x slower than base.en).
+    Artifact("stt-extra", "whisper base (multilingual) config", f"{_HF}/Systran/faster-whisper-base/resolve/main/config.json",
+             "faster-whisper-base/config.json", 2309),
+    Artifact("stt-extra", "whisper base (multilingual) weights", f"{_HF}/Systran/faster-whisper-base/resolve/main/model.bin",
+             "faster-whisper-base/model.bin", 145217532),
+    Artifact("stt-extra", "whisper base (multilingual) tokenizer", f"{_HF}/Systran/faster-whisper-base/resolve/main/tokenizer.json",
+             "faster-whisper-base/tokenizer.json", 2203239),
+    Artifact("stt-extra", "whisper base (multilingual) vocab", f"{_HF}/Systran/faster-whisper-base/resolve/main/vocabulary.txt",
+             "faster-whisper-base/vocabulary.txt", 459861),
+    Artifact("stt-extra", "whisper small.en config", f"{_HF}/Systran/faster-whisper-small.en/resolve/main/config.json",
+             "faster-whisper-small.en/config.json", 2657),
+    Artifact("stt-extra", "whisper small.en weights", f"{_HF}/Systran/faster-whisper-small.en/resolve/main/model.bin",
+             "faster-whisper-small.en/model.bin", 483545366),
+    Artifact("stt-extra", "whisper small.en tokenizer", f"{_HF}/Systran/faster-whisper-small.en/resolve/main/tokenizer.json",
+             "faster-whisper-small.en/tokenizer.json", 2128466),
+    Artifact("stt-extra", "whisper small.en vocab", f"{_HF}/Systran/faster-whisper-small.en/resolve/main/vocabulary.txt",
+             "faster-whisper-small.en/vocabulary.txt", 422309),
     # ---- VAD: Silero v5 ONNX (uint8) ----
     Artifact("vad", "silero vad", f"{_HF}/onnx-community/silero-vad/resolve/main/onnx/model_uint8.onnx",
              "silero_vad_int8.onnx", 639335,

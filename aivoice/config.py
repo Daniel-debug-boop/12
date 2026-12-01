@@ -145,6 +145,13 @@ class SttConfig:
     normalize_audio: bool = True
     target_rms_db: float = -20.0
     initial_prompt: str | None = None
+    # Optional second-pass rescue: when the first pass is low-confidence
+    # (avg_logprob below this threshold or empty text) and this model is set,
+    # re-decode once with it and keep the higher-confidence result. Keeps the
+    # fast path (base.en) on clean audio; only noisy/uncertain turns pay the
+    # extra latency. Leave None to disable.
+    rescue_model: str | None = None
+    rescue_logprob_threshold: float = -0.9
 
 
 @dataclass

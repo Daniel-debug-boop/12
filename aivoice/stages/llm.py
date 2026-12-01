@@ -211,6 +211,10 @@ class Rewriter:
         self.cfg = cfg
         self._llm: Any = None
         self._manual_template = False
+        # Small deterministic cache (temp 0): identical utterances skip inference.
+        self._cache: dict[tuple[str, str, str | None], str] = {}
+        self._cache_order: list[tuple[str, str, str | None]] = []
+        self._cache_cap = 32
 
     # ------------------------------------------------------------------ #
     @property
@@ -374,12 +378,22 @@ class Rewriter:
         target_language: str | None = None,
         should_stop: Callable[[], bool] | None = None,
     ) -> str:
+        key = (text, mode, target_language)
+        if should_stop is None and key in self._cache:
+            return self._cache[key]
         t0 = time.perf_counter()
         raw = "".join(self.stream(text, mode=mode, target_language=target_language, should_stop=should_stop))
         out = _trim_runaway(clean_llm_text(raw), text)
         if mode == "rewrite" and out and not rewrite_preserves_content(text, out):
             log.warning("rejecting LLM rewrite with insufficient source-word retention")
             out = text
+        if should_stop is None:
+            if key not in self._cache:
+                self._cache_order.append(key)
+            self._cache[key] = out
+            while len(self._cache_order) > self._cache_cap:
+                old = self._cache_order.pop(0)
+                self._cache.pop(old, None)
         log.debug("LLM rewrite %.0f ms: %r -> %r", (time.perf_counter() - t0) * 1000, text[:60], out[:60])
         return out
 

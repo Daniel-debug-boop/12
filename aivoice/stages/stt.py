@@ -76,15 +76,39 @@ class Transcriber:
         self._model: Any = None
 
     def _resolve_model(self) -> str:
-        p = Path(self.cfg.model)
+        # Multilingual auto-fallback: base.en is English-only. If a non-English
+        # language is explicitly requested, or auto-detect is requested and the
+        # multilingual sibling is installed, prefer it.
+        model = self.cfg.model
+        lang = self.cfg.language
+        non_english = lang is not None and str(lang).lower() not in ("en", "english", "")
+        auto = lang is None
+        if str(model).endswith(".en"):
+            alt = str(model)[:-3]  # drop trailing '.en' -> base / small
+            alt_path = Path(alt)
+            alt_path = alt_path if alt_path.is_absolute() else PROJECT_ROOT / alt_path
+            want = non_english or (auto and alt_path.exists())
+            if want:
+                if alt_path.exists() or alt in _KNOWN_MODELS:
+                    if non_english:
+                        log.info("STT: non-English language %r requested; using multilingual model %s", lang, alt)
+                    model = alt
+                elif non_english:
+                    log.warning(
+                        "STT model %s is English-only but language=%r requested; "
+                        "multilingual model %s is not installed. Run "
+                        "`aivoice download --only stt-extra` or set stt.model manually.",
+                        self.cfg.model, lang, alt,
+                    )
+        p = Path(model)
         p = p if p.is_absolute() else PROJECT_ROOT / p
         if p.exists():
             return str(p)
-        if self.cfg.model in _KNOWN_MODELS:
-            return self.cfg.model  # faster-whisper downloads from HF
+        if model in _KNOWN_MODELS:
+            return model  # faster-whisper downloads from HF
         raise ModelMissingError(
-            f"STT model not found: {self.cfg.model}",
-            hint="run `aivoice download` (or set stt.model to `base.en` to auto-download)",
+            f"STT model not found: {model}",
+            hint="run `aivoice download` (or set stt.model to `base` to auto-download)",
         )
 
     def load(self) -> None:
@@ -162,15 +186,54 @@ class Transcriber:
             raise StageError(f"transcription failed: {exc}") from exc
         latency = (time.perf_counter() - t0) * 1000
         text = clean_transcript(" ".join(parts))
-        return Transcript(
+        avg_lp = float(np.mean(logprobs)) if logprobs else 0.0
+        first = Transcript(
             text=text,
             language=getattr(info, "language", lang or "en"),
             language_prob=float(getattr(info, "language_probability", 0.0) or 0.0),
-            avg_logprob=float(np.mean(logprobs)) if logprobs else 0.0,
+            avg_logprob=avg_lp,
             duration_s=x.size / float(sample_rate),
             latency_ms=latency,
             segments=len(parts),
         )
+        # Optional rescue pass: only when the first pass is uncertain. Keeps the
+        # fast path (base.en) on clean audio; noisy/empty turns pay once more.
+        rescue = self.cfg.rescue_model
+        if rescue and (not first.text or first.avg_logprob < float(self.cfg.rescue_logprob_threshold)):
+            rescue_tr = None
+            try:
+                # Disable rescue on the rescue model itself to avoid recursion,
+                # and skip re-normalising (x is already normalised).
+                rescue_cfg = SttConfig(
+                    **{**self.cfg.__dict__, "model": rescue, "normalize_audio": False, "rescue_model": None}
+                )
+                rescue_tr = Transcriber(rescue_cfg, glossary_prompt=self.glossary_prompt)
+                rescue_tr.load()
+                t1 = time.perf_counter()
+                r2 = rescue_tr.transcribe(x, sample_rate, language=lang, prompt=init_prompt)
+                r2.latency_ms = (time.perf_counter() - t1) * 1000
+                if r2 is not None and (not first.text or r2.avg_logprob > first.avg_logprob or (not first.text and r2.text)):
+                    log.info("STT rescue: %r -> %r (lp %.2f -> %.2f)", first.text[:40], r2.text[:40], first.avg_logprob, r2.avg_logprob)
+                    r2.latency_ms = first.latency_ms + r2.latency_ms
+                    return r2
+            except Exception as exc:  # noqa: BLE001
+                log.warning("STT rescue pass failed: %s", exc)
+            finally:
+                # Release the rescue model promptly so two models are not held
+                # resident between turns (memory budget on small boxes).
+                if rescue_tr is not None:
+                    try:
+                        rescue_tr._model = None
+                    except Exception:  # noqa: BLE001
+                        pass
+                    del rescue_tr
+                try:
+                    import gc
+
+                    gc.collect()
+                except Exception:  # noqa: BLE001
+                    pass
+        return first
 
     def transcribe_file(self, path: str | Path, sample_rate: int = 16000, *,
                         language: str | None = None) -> Transcript:
