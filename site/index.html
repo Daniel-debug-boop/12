@@ -292,5 +292,81 @@ scanned 37 file(s) · 4.2 MB · 1,204 transcript(s)
     </footer>
 
     <script type="module" src="/src/main.js"></script>
-  </body>
+      <!-- Interactive Testing Section -->
+    <section class="test-session" id="test-session">
+      <div class="test-session__card">
+        <div class="test-session__header">
+          <h2 class="test-session__title">Live AI Voice Test</h2>
+          <p class="test-session__subtitle">Connect an API and test your voice pipeline in the browser</p>
+        </div>
+        <div class="test-session__body">
+          <div class="test-session__api-connect">
+            <label class="test-session__api-label">AI Provider</label>
+            <select class="test-session__api-select" id="api-provider">
+              <option value="mock">Mock Mode (no API key needed)</option>
+              <option value="elevenlabs">ElevenLabs</option>
+              <option value="openai">OpenAI (TTS/Whisper)</option>
+            </select>
+            <div class="test-session__api-note">
+              Get your API key from <a href="https://elevenlabs.io/" target="_blank">ElevenLabs</a> or <a href="https://platform.openai.com/" target="_blank">OpenAI</a>
+            </div>
+            <input type="text" class="test-session__api-input" id="api-key" placeholder="Enter API key..." disabled />
+            <button class="test-session__connect-btn" id="connect-api" disabled>Connect</button>
+          </div>
+
+          <div class="test-session__status" id="api-status">
+            <span class="status-dot" id="status-dot"></span>
+            <span class="status-text" id="status-text">Disconnected</span>
+          </div>
+
+          <div class="test-session__mic-section" id="mic-section" style="display: none;">
+            <label class="test-session__mic-label">
+              <input type="checkbox" id="mic-permission" />
+              Grant microphone access
+            </label>
+            <p class="test-session__mic-desc">
+              We will use your microphone for real-time voice processing. No audio is stored or transmitted.
+            </p>
+          </div>
+
+          <div class="test-session__controls" id="controls" style="display: none;">
+            <button class="test-session__start-btn" id="start-test" aria-label="Start voice test">Start Test</button>
+            <button class="test-session__stop-btn" id="stop-test" aria-label="Stop voice test" style="display: none;">Stop</button>
+          </div>
+
+          <div class="test-session__visualizer" id="visualizer" style="display: none;">
+            <p class="test-session__visualizer-label">Pipeline Activity</p>
+            <div class="test-session__stage-indicators" id="stage-indicators">
+            </div>
+            <div class="test-session__audio-waveform" id="audio-waveform">
+              <div class="test-session__waveform-bar" id="waveform-bar-1"></div>
+              <div class="test-session__waveform-bar" id="waveform-bar-2"></div>
+              <div class="test-session__waveform-bar" id="waveform-bar-3"></div>
+              <div class="test-session__waveform-bar" id="waveform-bar-4"></div>
+              <div class="test-session__waveform-bar" id="waveform-bar-5"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="test-session__results" id="results" style="display: none;">
+          <p class="test-session__results-label">Test Results</p>
+          <div class="test-session__results-grid">
+            <div class="test-session__result-item">
+              <span class="test-session__result-label">Processing Time</span>
+              <span class="test-session__result-value" id="processing-time">0 ms</span>
+            </div>
+            <div class="test-session__result-item">
+              <span class="test-session__result-label">Input Duration</span>
+              <span class="test-session__result-value" id="input-duration">0 ms</span>
+            </div>
+            <div class="test-session__result-item">
+              <span class="test-session__result-label">Stage Output</span>
+              <span class="test-session__result-value" id="stage-output">—</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+</body>
 </html>

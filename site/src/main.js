@@ -193,3 +193,4 @@ initCursor();
 initStickyStages();
 initScene();
 initReveal();
+initTestSession();
