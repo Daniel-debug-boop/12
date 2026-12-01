@@ -20,8 +20,9 @@ code: an engine, model weights and voices.
 | huggingface-hub | 0.3x | Apache-2.0 | Yes |
 | PyYAML | 6.x | MIT | Yes |
 | tqdm | 4.7x | MPL-2.0 AND MIT | Yes |
-| **piper-tts** (optional extra) | 1.8.x | **GPL-3.0-or-later** | Only under GPL terms |
-| **espeak-ng** (system package) | 1.5x | **GPL-3.0-or-later** | Only under GPL terms |
+| **piper-tts** (optional extra) | 1.8.x | **GPL-3.0-or-later** | Only under GPL terms (legacy engine) |
+| **espeak-ng** (system package) | 1.5x | **GPL-3.0-or-later** | Only under GPL terms (legacy engine) |
+| chatterbox-tts (optional extra) | 0.1.x | MIT | Yes (GPU recommended) |
 | kokoro-onnx (optional extra) | 0.4.x | Apache-2.0 | Yes |
 | llama-cpp-python (optional extra) | 0.3.38 | MIT | Yes |
 
@@ -29,14 +30,15 @@ code: an engine, model weights and voices.
 
 | Asset | License | Notes |
 |---|---|---|
-| Gemma 3 1B Instruct Q4_K_M | Gemma Terms of Use | Commercial use allowed with flow-down obligations (NOTICE §1) |
-| OpenAI Whisper tiny (CTranslate2) | MIT | — |
+| Qwen 2.5 (0.5B/1.5B/3B Instruct Q4_K_M) | Apache-2.0 | Default LLM; open weights, no gating |
+| OpenAI Whisper (Faster-Whisper) | MIT | base / base.en / small.en / large-v3-turbo |
+| Silero VAD v5 int8 | MIT | — |
 | Silero VAD v5 int8 | MIT | — |
 | en_US-joe-medium (Piper voice) | CC0 | Default voice; no attribution required |
 | en_US-lessac-medium and descendants | Research-only dataset | **Not shipped, not cleared for commercial use** |
 | Kokoro-82M ONNX + voices | Apache-2.0 | Optional |
 
-## The GPL boundary
+## The GPL boundary (legacy, optional)
 
 `piper-tts` is imported as a Python module by `aivoice/stages/tts.py`, and the
 `espeak-ng` shared library performs phonemization. Importing a GPL library and

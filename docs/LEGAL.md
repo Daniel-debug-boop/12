@@ -38,11 +38,11 @@ which option the shipped product uses is still the owner's decision** -- the
 engineering side is now unambiguous either way. Option B (process isolation)
 is not implemented: it needs counsel sign-off before code is worth writing.
 
-## 2. Gemma 3 obligations (if you ship the LLM)
+## 2. LLM stack (now open)
 
-The bundled Gemma 3 model is **not** Apache-2.0 (Gemma 4 is). Under the Gemma
-Terms of Use, redistribution — and that includes hosting it as a service —
-requires:
+The default LLM is Qwen 2.5 (Apache-2.0), shipped as GGUF (Q4_K_M). There are
+no gated weights, no flow-down obligations and no acceptance gate. The legacy
+Gemma 3 path and its terms gate have been removed.
 
 1. flowing the §3.2 use restrictions into **your** end-user agreement as an
    enforceable provision and notifying downstream users;

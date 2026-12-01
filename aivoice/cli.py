@@ -141,6 +141,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="expected SHA-256 of the pack archive (recommended for remote packs)",
     )
 
+    ui = sub.add_parser("ui", parents=[common], help="launch the desktop UI")
+    ui.set_defaults(func=cmd_ui)
+
     hw = sub.add_parser("hardware", parents=[common], help="detect hardware tier")
     hw.set_defaults(func=cmd_hardware)
 
@@ -1276,6 +1279,13 @@ def _doctor_checks(cfg: Config) -> list[tuple[str, str, str]]:
     return rows
 
 
+def cmd_ui(args) -> int:
+    from .ui import main as ui_main
+
+    ui_main()
+    return 0
+
+
 def cmd_hardware(args) -> int:
     from .hardware import detect_hardware, physical_cores
 
@@ -1539,7 +1549,7 @@ def main(argv: list[str] | None = None) -> int:
     handlers = {
         "run": cmd_run, "once": cmd_once, "say": cmd_say, "transcribe": cmd_transcribe,
         "inbound": cmd_inbound, "bench": cmd_bench, "selftest": cmd_selftest,
-        "doctor": cmd_doctor, "hardware": cmd_hardware, "devices": cmd_devices, "route": cmd_route,
+        "doctor": cmd_doctor, "ui": cmd_ui, "hardware": cmd_hardware, "devices": cmd_devices, "route": cmd_route,
         "profile": cmd_profile, "packs": cmd_packs, "download": cmd_download,
         "config": cmd_config, "glossary": cmd_glossary, "support": cmd_support,
         "setup": cmd_setup, "consent": cmd_consent, "license": cmd_license,

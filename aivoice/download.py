@@ -108,7 +108,7 @@ ARTIFACTS: tuple[Artifact, ...] = (
     Artifact("stt", "whisper large-v3-turbo preprocessor", f"{_HF}/mobiuslabsgmbh/faster-whisper-large-v3-turbo/resolve/main/preprocessor_config.json",
              "faster-whisper-large-v3-turbo/preprocessor_config.json", 0, None, tiers=frozenset({"gpu_ultra"})),
     Artifact("stt", "whisper large-v3-turbo tokenizer", f"{_HF}/mobiuslabsgmbh/faster-whisper-large-v3-turbo/resolve/main/tokenizer.json",
-             "faster-whisper-large-v3-turbo/tokenizer.json", 0, None, tiers=frozenset({"gpu_ultra"})),
+             "faster-whisper-large-v3-turbo/tokenizer.json", 2710337, None, tiers=frozenset({"gpu_ultra"})),
     Artifact("stt", "whisper large-v3-turbo vocab", f"{_HF}/mobiuslabsgmbh/faster-whisper-large-v3-turbo/resolve/main/vocabulary.json",
              "faster-whisper-large-v3-turbo/vocabulary.json", 0, None, tiers=frozenset({"gpu_ultra"})),
     # ---- VAD: Silero v5 ONNX (uint8) ----
@@ -121,9 +121,9 @@ ARTIFACTS: tuple[Artifact, ...] = (
              "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e", tiers=frozenset({"mid_tier"})),
     # Qwen 2.5 variants per tier.
     Artifact("llm", "qwen 2.5 0.5b", f"{_HF}/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
-             "qwen2.5-0.5b-instruct-q4_k_m.gguf", 0, None, tiers=frozenset({"entry_cpu"})),
+             "qwen2.5-0.5b-instruct-q4_k_m.gguf", 491400032, None, tiers=frozenset({"entry_cpu"})),
     Artifact("llm", "qwen 2.5 3b", f"{_HF}/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
-             "qwen2.5-3b-instruct-q4_k_m.gguf", 0, None, tiers=frozenset({"gpu_ultra"})),
+             "qwen2.5-3b-instruct-q4_k_m.gguf", 2104932768, None, tiers=frozenset({"gpu_ultra"})),
     # ---- Optional TTS: Kokoro-82M fp32 + voice styles ----
     # fp32 is deliberately the default: on CPUs without VNNI the int8 graph's
     # ConvInteger kernels are ~2x SLOWER than fp32 (measured), and fp32 sounds
@@ -252,7 +252,8 @@ def _progress(done: int, total: int, label: str, last: list[float]) -> None:
     print(f"\r  {label:<16} [{bar}] {pct:5.1f}%  {_human(done)}/{_human(total)}", end="", flush=True)
 
 
-def download_one(art: Artifact, *, force: bool = False, verify: bool = False) -> bool:
+def download_one(art: Artifact, *, force: bool = False, verify: bool = False,
+                progress_cb=None, index: int = 0, total_files: int = 1) -> bool:
     """Returns True if a download happened, False if already present."""
     dest = MODELS_DIR / art.dest
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -271,7 +272,7 @@ def download_one(art: Artifact, *, force: bool = False, verify: bool = False) ->
             print(f"  size mismatch for {art.dest}; re-downloading")
 
     part = dest.with_suffix(dest.suffix + ".part")
-    if part.exists() and part.stat().st_size >= art.size:
+    if art.size and part.exists() and part.stat().st_size >= art.size:
         part.unlink()  # corrupt/oversized partial: start clean
     if force and part.exists():
         part.unlink()
@@ -291,6 +292,7 @@ def download_one(art: Artifact, *, force: bool = False, verify: bool = False) ->
                 total = art.size
                 done = pos
                 last = [0.0]
+                speed_last = [time.monotonic(), pos]
                 with part.open(mode) as fh:
                     while True:
                         block = resp.read(_CHUNK)
@@ -299,6 +301,23 @@ def download_one(art: Artifact, *, force: bool = False, verify: bool = False) ->
                         fh.write(block)
                         done += len(block)
                         _progress(done, total, art.name, last)
+                        if progress_cb is not None:
+                            now = time.monotonic()
+                            dt = now - speed_last[0]
+                            speed = (done - speed_last[1]) / dt if dt > 0 else 0.0
+                            if dt >= 0.5:
+                                speed_last[0] = now
+                                speed_last[1] = done
+                            pct = (100.0 * done / total) if total else 0.0
+                            progress_cb({
+                                "name": art.name,
+                                "index": index,
+                                "total": total_files,
+                                "done": done,
+                                "total_bytes": total,
+                                "percent": pct,
+                                "speed_mbps": speed / 1e6,
+                            })
                 print()
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             print(f"\n  attempt {attempt}/3 failed for {art.name}: {exc}")
@@ -309,7 +328,7 @@ def download_one(art: Artifact, *, force: bool = False, verify: bool = False) ->
                 ) from exc
             time.sleep(2 * attempt)
             continue
-        if part.stat().st_size == art.size:
+        if (not art.size) or part.stat().st_size == art.size:
             if art.sha256:
                 got = _sha256(part)
                 if got != art.sha256:
@@ -333,6 +352,7 @@ def download_all(
     accepted_terms: bool = False,
     root: str | Path | None = None,
     tier: str | None = None,
+    progress_cb=None,
 ) -> dict:
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     if only == "chatterbox":
@@ -360,9 +380,14 @@ def download_all(
     print(f"models -> {MODELS_DIR}  ({len(selected)} files, {_human(total)})")
     manifest = _load_manifest()
     started = time.time()
-    for art in selected:
+    for i, art in enumerate(selected, start=1):
         print(f"[{art.group}] {art.name}  {_human(art.size)}")
-        download_one(art, force=force, verify=verify)
+        if progress_cb is not None:
+            progress_cb({"name": art.name, "index": i, "total": len(selected),
+                         "done": 0, "total_bytes": art.size, "percent": 0.0,
+                         "speed_mbps": 0.0, "file_start": True})
+        download_one(art, force=force, verify=verify, progress_cb=progress_cb,
+                     index=i, total_files=len(selected))
         manifest[art.dest] = {
             "sha256": art.sha256,
             "size": art.size,
