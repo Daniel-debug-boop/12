@@ -1,6 +1,7 @@
 import "./style.css";
 import { STAGES } from "./stages.js";
 import { VoiceScene } from "./scene.js";
+import { initTestSession } from "./testSession.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];

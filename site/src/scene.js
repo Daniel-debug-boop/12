@@ -149,7 +149,9 @@ export class VoiceScene {
       alpha: true,
       powerPreference: "high-performance",
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // 1.75 is the point where extra pixels stop being visible on a phone or a
+    // laptop screen but still cost a full extra frame of software-GL work.
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     this.renderer.setSize(width, height, false);
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -172,6 +174,12 @@ export class VoiceScene {
     this.elapsed = 0;
     this.amplitude = 0.4;
     this.idleTimer = 0;
+    this.visible = true;
+    this.loopActive = true;
+    this.frameInterval = 1 / 60;
+    this.sinceRender = 0;
+    this.frameSamples = [];
+    this.qualityReduced = false;
 
     this.buildLights();
     this.buildPipeline();
@@ -485,14 +493,23 @@ export class VoiceScene {
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(this.container);
 
+    // A background canvas must not render: the hero scene is 300-560 px tall
+    // and every frame costs a full WebGL pass (software GL on a VM pegs a core).
+    // Stop the loop when it scrolls away or the tab is hidden, resume on return.
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) {
-        this.renderer.setAnimationLoop(null);
-      } else {
-        this.clock.getDelta();
-        this.renderer.setAnimationLoop(this.loop);
-      }
+      this.setLoopActive(this.visible && !document.hidden);
     });
+
+    if ("IntersectionObserver" in window) {
+      this.visibility = new IntersectionObserver(
+        ([entry]) => {
+          this.visible = entry.isIntersecting;
+          this.setLoopActive(this.visible && !document.hidden);
+        },
+        { threshold: 0.01 },
+      );
+      this.visibility.observe(this.container);
+    }
   }
 
   resize() {
@@ -539,6 +556,19 @@ export class VoiceScene {
 
   setRunning(running) {
     this.running = running;
+    if (running) this.setLoopActive(this.visible && !document.hidden);
+  }
+
+  /** Start or stop the render loop without rebuilding the scene. */
+  setLoopActive(active) {
+    if (this.loopActive === active) return;
+    this.loopActive = active;
+    if (active) {
+      this.clock.getDelta(); // drop the time spent paused
+      this.renderer.setAnimationLoop(this.loop);
+    } else {
+      this.renderer.setAnimationLoop(null);
+    }
   }
 
   updateParticles(delta) {
@@ -629,9 +659,33 @@ export class VoiceScene {
     }
   }
 
+  /**
+   * Drop to 30 fps and 1x pixel ratio once the first frames prove the GPU
+   * cannot hold 60. Software GL (VMs, remote desktops, no-GPU laptops) is the
+   * common case, and at 60 fps it starves the main thread the page needs for
+   * scroll, hover and input.
+   */
+  adaptQuality(delta) {
+    if (this.qualityReduced) return;
+    this.frameSamples.push(delta);
+    if (this.frameSamples.length < 30) return;
+    const average = this.frameSamples.reduce((sum, value) => sum + value, 0) /
+      this.frameSamples.length;
+    this.frameSamples.length = 0;
+    if (average <= 0.026) return;
+    this.qualityReduced = true;
+    this.frameInterval = 1 / 30;
+    this.renderer.setPixelRatio(1);
+    this.resize();
+  }
+
   loop() {
     const delta = Math.min(this.clock.getDelta(), 0.05);
     this.elapsed += delta;
+    this.adaptQuality(delta);
+    this.sinceRender += delta;
+    if (this.sinceRender < this.frameInterval) return;
+    this.sinceRender = 0;
 
     if (this.cameraGoal) {
       this.camera.position.lerp(this.cameraGoal.position, 0.055);

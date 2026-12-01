@@ -293,11 +293,16 @@ scanned 37 file(s) · 4.2 MB · 1,204 transcript(s)
 
     <script type="module" src="/src/main.js"></script>
       <!-- Interactive Testing Section -->
-    <section class="test-session" id="test-session">
+    <section class="test-session reveal" id="test-session" aria-labelledby="test-session-title">
       <div class="test-session__card">
         <div class="test-session__header">
-          <h2 class="test-session__title">Live AI Voice Test</h2>
-          <p class="test-session__subtitle">Connect an API and test your voice pipeline in the browser</p>
+          <p class="test-session__eyebrow">Try it</p>
+          <h2 class="test-session__title" id="test-session-title">Live AI Voice Test</h2>
+          <p class="test-session__subtitle">Run the five-stage pipeline in your browser and watch each stage land.</p>
+          <p class="test-session__note">
+            Your microphone is metered locally and stage timings are modelled on the
+            CPU pipeline. No audio and no key leaves this page.
+          </p>
         </div>
         <div class="test-session__body">
           <div class="test-session__api-connect">
@@ -314,12 +319,12 @@ scanned 37 file(s) · 4.2 MB · 1,204 transcript(s)
             <button class="test-session__connect-btn" id="connect-api" disabled>Connect</button>
           </div>
 
-          <div class="test-session__status" id="api-status">
-            <span class="status-dot" id="status-dot"></span>
+          <div class="test-session__status" id="api-status" data-state="idle" aria-live="polite">
+            <span class="status-dot" id="status-dot" aria-hidden="true"></span>
             <span class="status-text" id="status-text">Disconnected</span>
           </div>
 
-          <div class="test-session__mic-section" id="mic-section" style="display: none;">
+          <div class="test-session__mic-section" id="mic-section" hidden>
             <label class="test-session__mic-label">
               <input type="checkbox" id="mic-permission" />
               Grant microphone access
@@ -329,12 +334,12 @@ scanned 37 file(s) · 4.2 MB · 1,204 transcript(s)
             </p>
           </div>
 
-          <div class="test-session__controls" id="controls" style="display: none;">
-            <button class="test-session__start-btn" id="start-test" aria-label="Start voice test">Start Test</button>
-            <button class="test-session__stop-btn" id="stop-test" aria-label="Stop voice test" style="display: none;">Stop</button>
+          <div class="test-session__controls" id="controls" hidden>
+            <button class="test-session__start-btn" id="start-test" type="button" aria-label="Start the voice pipeline test">Start test</button>
+            <button class="test-session__stop-btn" id="stop-test" type="button" aria-label="Stop the voice pipeline test" hidden>Stop</button>
           </div>
 
-          <div class="test-session__visualizer" id="visualizer" style="display: none;">
+          <div class="test-session__visualizer" id="visualizer" hidden>
             <p class="test-session__visualizer-label">Pipeline Activity</p>
             <div class="test-session__stage-indicators" id="stage-indicators">
             </div>
@@ -348,8 +353,8 @@ scanned 37 file(s) · 4.2 MB · 1,204 transcript(s)
           </div>
         </div>
 
-        <div class="test-session__results" id="results" style="display: none;">
-          <p class="test-session__results-label">Test Results</p>
+        <div class="test-session__results" id="results" aria-live="polite" hidden>
+          <p class="test-session__results-label">Test results</p>
           <div class="test-session__results-grid">
             <div class="test-session__result-item">
               <span class="test-session__result-label">Processing Time</span>
