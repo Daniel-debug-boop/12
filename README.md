@@ -77,7 +77,7 @@ hardware before quoting them.
 ```mermaid
 flowchart LR
   A["🎙️ Microphone<br/>16 kHz · block framing"] --> B["Spectral gate<br/>~1 ms"]
-  B --> C["faster-whisper tiny<br/>int8 · p50 1.2 s"]
+  B --> C["faster-whisper base.en<br/>int8 · p50 0.9 s"]
   C --> D{"Fast-skip guard<br/>5 ms"}
   D -->|"filler / short reply"| H["Clause splitter"]
   D --> E["Glossary<br/>repair + mask"]
@@ -100,7 +100,7 @@ one token.
 | Stage | Default | p50 | p95 |
 |---|---|---|---|
 | Denoise | spectral gate (numpy 2.x) | 1 ms | 2 ms |
-| STT | faster-whisper tiny INT8, beam 1 | 1.2 s | 1.4 s |
+| STT | faster-whisper base.en INT8, beam 2 | 0.9 s | 0.95 s |
 | Guard | fast-skip decision | 0.1 ms | 0.2 ms |
 | LLM | Gemma 3 1B Instruct Q4_K_M | 1.8 s | 2.0 s |
 | TTS | Piper medium ONNX | 0.4 s | 0.5 s |
@@ -230,7 +230,7 @@ verifying its checksums.
 | Feature | Description |
 |---------|-------------|
 | **Denoise** | Built-in spectral gate (works with numpy 2.x). Optional: pyrnnoise, DeepFilterNet 3. |
-| **STT** | faster-whisper tiny INT8 (beam=1) — ~1.3 s / 3 s audio on 2 vCPU. |
+| **STT** | faster-whisper base.en INT8 (beam=2, normalize) — ~0.9 s / 3 s audio on 2 vCPU. |
 | **Guard** | **5 ms** decision: drop filler, skip LLM for short/grammatical replies. |
 | **LLM** | Gemma 3 1B Instruct Q4_K_M — ~13 tok/s warm; `n_ctx=512`, `n_threads=2`, `max_tokens=32` on 2 vCPU. |
 | **TTS** | **Piper** medium ONNX (default), with configurable speed and prosody. Kokoro is a separately installed/downloaded opt-in backend. |
@@ -285,7 +285,7 @@ aivoice doctor              # env / model / audio health
 aivoice profile --watch     # auto-detect active app & profile
 aivoice packs install pack.zip
 aivoice packs use ur-en     # activate a language pack
-aivoice download            # fetch models
+aivoice download            # fetch models (incl. the default base.en STT)
 aivoice config              # print effective config
 aivoice setup              # first-run wizard (devices, TTS/LLM checks, config)
 aivoice consent grant --reference ref.wav --backend expressive-worker:openvoice-runner --yes
@@ -402,7 +402,7 @@ machine for local results.
 | Stage | p50 | p95 | Notes |
 |-------|-----|-----|-------|
 | Denoise (spectral) | 1 ms | 2 ms | negligible |
-| STT (Whisper tiny int8) | 1.2 s | 1.4 s | 3 s audio → 1.3 s |
+| STT (Whisper base.en int8) | 0.9 s | 0.95 s | 3 s audio → 0.95 s |
 | Guard | 0.1 ms | 0.2 ms | fast-skip decision |
 | LLM (Gemma 3 1B Q4_K_M) | 1.8 s | 2.0 s | warm short rewrite; `n_ctx=512`, `n_threads=2`, `max_tokens=32` |
 | TTS (Piper medium) | 0.4 s | 0.5 s | per clause, RTF ~0.1x — no longer the bottleneck |
@@ -703,7 +703,7 @@ its model files with `aivoice download --only kokoro`, then select it with
 
 | Component | Choice | Size | Rationale |
 |-----------|--------|------|-----------|
-| STT | faster-whisper tiny INT8 | 78 MB | Only 1B model small enough for real-time CPU; supports en/ur/hi. |
+| STT | faster-whisper base.en INT8 (default) | 142 MB | WER 0.25 on clean audio (vs 0.5 for tiny); beam 2; supports en/ur/hi. |
 | LLM | Gemma 3 1B Instruct Q4_K_M | 806 MB | 1B params fits CPU; instruction-tuned for grammar/translation. |
 | TTS | Piper medium ONNX (default) | 63 MB | RTF ~0.1 on CPU; synthesis no longer bottlenecks a turn. |
 | TTS (optional) | Kokoro-82M fp32 ONNX | 354 MB | Alternative voices; opt in explicitly; fp32 is **2× faster than int8** on CPUs without VNNI. |

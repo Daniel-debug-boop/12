@@ -1,16 +1,13 @@
 """Stage 1 - denoising.
 
-Default backend is a vectorised spectral gate (MMSE-LSA / decision-directed
-Wiener) with:
+Default backend is a conservative vectorised spectral-subtraction gate:
 
 * zero extra dependencies, numpy only
-* ~5-15 ms for a 3 s utterance on 2 CPU cores
-* per-bin noise PSD estimation (percentile across frames) so non-stationary
-  noise is tracked
-* decision-directed a priori SNR + Wiener gain, which suppresses "musical
-  noise" far better than raw spectral subtraction
-* over-subtraction controlled by ``strength``; gain floor keeps speech audible
-* AGC to bring quiet microphones up to a usable level
+* ~2-6 ms for a 3 s utterance on 2 CPU cores
+* removes stationary noise (fans, AC hum, road noise) without the 1 GB torch
+  install that DeepFilterNet requires
+* deliberately conservative: a high gain floor means no frequency bin is
+  muted, so consonants survive; speech that is already clean is left alone
 
 DeepFilterNet 3 (`deepfilter` backend) and RNNoise (`rnnoise`) are supported as
 opt-in quality upgrades; both degrade gracefully to the spectral gate if their
@@ -71,72 +68,45 @@ def spectral_gate(
     x: np.ndarray,
     sample_rate: int,
     *,
-    strength: float = 0.75,
+    strength: float = 0.5,
     frame: int = 512,
     hop: int = 128,
     noise_percentile: float = 15.0,
-    gain_floor: float = 0.05,
-    over_subtract: float = 1.0,
-    alpha: float = 0.98,
+    gain_floor: float = 0.3,
 ) -> np.ndarray:
-    """MMSE-LSA (decision-directed Wiener) spectral gate.
+    """Conservative STFT spectral subtraction.
 
-    Per-bin noise PSD is estimated as the ``noise_percentile``-th percentile of
-    frame power in that bin, smoothed across frequency.  A decision-directed a
-    priori SNR is tracked across frames and turned into a Wiener gain, which is
-    then smoothed in frequency and time and floored at ``gain_floor``.
-
-    ``strength`` scales the over-subtraction (1.0 = plain spectral subtraction
-    strength, >1 = more aggressive).  ``over_subtract`` is an additional
-    multiplier on the noise PSD.
+    The noise spectrum is estimated from the quietest frames, smoothed across
+    frequency, and subtracted from the magnitude.  A high ``gain_floor``
+    (default 0.3 ≈ -10 dB) guarantees the gate never mutes a bin, so speech
+    stays intelligible even on hard noise.
     """
     x = np.asarray(x, dtype=np.float32).reshape(-1)
     n = x.size
     if n < frame * 2:
         return x
-
     win = np.hanning(frame).astype(np.float32)
     n_frames = 1 + (n - frame) // hop
     idx = np.arange(frame)[None, :] + hop * np.arange(n_frames)[:, None]
     frames = x[idx] * win
     spec = np.fft.rfft(frames, axis=1)
-    mag = np.abs(spec).astype(np.float64)
-    power = mag * mag
+    mag = np.abs(spec).astype(np.float32)
 
-    # Per-bin noise PSD: percentile across time, smoothed across frequency.
-    # This tracks noise that is non-stationary (e.g. babble) far better than a
-    # single quiet-frame estimate.
-    noise_pow = np.percentile(power, noise_percentile, axis=0).astype(np.float64)
-    noise_pow = _smooth_freq(noise_pow[None, :], 3)[0]
-    noise_pow = np.maximum(noise_pow, _EPS)
-    # Over-subtraction: scale the noise floor up by strength.
-    noise_pow_scaled = noise_pow * float(strength) * float(over_subtract)
+    # Estimate noise from the quietest frames (robust to speech occupying most
+    # of the utterance).
+    frame_energy = np.mean(mag * mag, axis=1)
+    k = max(1, round(noise_percentile / 100.0 * n_frames))
+    quiet = np.argsort(frame_energy)[:k]
+    noise = np.mean(mag[quiet], axis=0).astype(np.float32)
+    noise = _smooth_freq(noise[None, :], 3)[0]
+    noise = np.maximum(noise, _EPS)
 
-    # Decision-directed a priori SNR + Wiener gain, frame by frame.
-    # Ephraim-Malah: xi_k = alpha * (G_{k-1}^2 * gamma_{k-1})
-    #                       + (1-alpha) * max(gamma_k - 1, 0)
-    gain = np.zeros((n_frames, power.shape[1]), dtype=np.float64)
-    g_prev = np.full(power.shape[1], gain_floor, dtype=np.float64)
-    gamma_prev = np.ones(power.shape[1], dtype=np.float64)
-    for i in range(n_frames):
-        gamma = power[i] / (noise_pow_scaled + _EPS)  # a posteriori SNR
-        gamma = np.clip(gamma, 0.0, 1e6)  # guard against overflow in extreme SNR
-        xi = alpha * (g_prev * g_prev * gamma_prev) + (1.0 - alpha) * np.maximum(gamma - 1.0, 0.0)
-        xi = np.clip(xi, 0.0, 1e6)
-        # Wiener gain (MMSE)
-        g = xi / (1.0 + xi)
-        g = np.clip(g, gain_floor, 1.0)
-        # frequency smoothing
-        g = _smooth_freq(g[None, :], 3)[0]
-        gain[i] = g
-        g_prev = g
-        gamma_prev = gamma
-
-    # Temporal smoothing to suppress musical noise.
-    for i in range(1, gain.shape[0]):
-        gain[i] = 0.6 * gain[i] + 0.4 * gain[i - 1]
-
+    gain = np.maximum(mag - float(strength) * noise, 0.0) / (mag + _EPS)
     gain = np.clip(gain, gain_floor, 1.0)
+    gain = _smooth_freq(gain, 3)
+    # Temporal smoothing to suppress "musical noise" warbling.
+    for i in range(1, gain.shape[0]):
+        gain[i] = 0.7 * gain[i] + 0.3 * gain[i - 1]
 
     clean = np.fft.irfft(spec * gain, n=frame, axis=1).astype(np.float32) * win
     out = np.zeros(n + frame, dtype=np.float32)
@@ -207,31 +177,19 @@ class Denoiser:
                 self.backend = "spectral"
 
         snr = _estimate_snr_db(x)
-        # The spectral gate helps below ~10 dB but measurably HURTS at 10–20 dB:
-        # aggressive subtraction destroys low-energy consonants that whisper
-        # would otherwise recover. So only touch genuinely low-SNR audio, and
-        # keep a high gain floor so no bin is fully muted.
-        if snr < 8.0:
-            # Very noisy: heavier, but capped at a conservative strength and a
-            # floor that never silences a bin (0.12 ≈ -18 dB attenuation).
-            x = dc_block_highpass(x, sample_rate, 80.0)
+        # Only gate when there is audible noise. Above ~15 dB the gate hurts:
+        # whisper recovers clean speech better than a subtraction stage can.
+        if snr < 15.0:
+            x = dc_block_highpass(x, sample_rate, self.cfg.highpass_hz)
             x = spectral_gate(
-                x, sample_rate,
-                strength=min(float(self.cfg.strength), 0.6),
-                over_subtract=1.3,
-                gain_floor=0.12,
+                x,
+                sample_rate,
+                strength=min(float(self.cfg.strength), 0.9),
+                gain_floor=0.3,
             )
-        elif snr < 12.0:
-            # Moderate noise: light touch only.
-            x = spectral_gate(
-                x, sample_rate,
-                strength=min(float(self.cfg.strength), 0.35),
-                over_subtract=1.0,
-                gain_floor=0.2,
-            )
-        # else (snr >= 12 dB): skip — whisper is more robust on the raw audio.
         if self.cfg.agc:
-            rms = float(np.sqrt(np.mean(x * x) + 1e-9))
+            # Only lift a quiet microphone; never over-boost a healthy signal.
+            rms = float(np.sqrt(np.mean(x * x) + _EPS))
             target = 10 ** (self.cfg.target_rms_db / 20.0)
             if rms < target:
                 x = apply_agc(x, self.cfg.target_rms_db, self.cfg.max_gain_db)
@@ -241,6 +199,7 @@ class Denoiser:
     def _rnnoise(self, x: np.ndarray, sample_rate: int) -> np.ndarray:
         import pyrnnoise
 
+        # pyrnnoise's API differs between releases; support the common shapes.
         if hasattr(pyrnnoise, "RNNoise"):
             den = pyrnnoise.RNNoise(sample_rate)
             return np.asarray(den.process(x), dtype=np.float32)

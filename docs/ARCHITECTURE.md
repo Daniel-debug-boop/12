@@ -25,7 +25,7 @@ finishes.
                                    │
 ┌──────────────────────────────────▼───────────────────────────────────────┐
 │ STT THREAD                                                                │
-│   spectral denoise ──▶ faster-whisper tiny int8 (beam 1)                 │
+│   spectral denoise ──▶ faster-whisper base.en int8 (beam 2, default)      │
 │   glossary.correct_transcript (exact + fuzzy) ──▶ LLM queue              │
 └──────────────────────────────────┬───────────────────────────────────────┘
                                    │

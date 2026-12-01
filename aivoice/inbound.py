@@ -180,12 +180,15 @@ class InboundPipeline:
 
             out = text
             target = self.cfg.inbound.target_language
+            # Resolve language codes ("es") to names ("Spanish") for the LLM
+            # prompt, which expects a language name.
+            target_name = _LANG_NAMES.get(target.strip().lower(), target.strip())
             if self.cfg.inbound.translate and self.cfg.llm.enabled and not _same_language(
                 tr.language, target
             ):
-                self.cue.processing(f"translating -> {target}")
+                self.cue.processing(f"translating -> {target_name}")
                 t0 = time.perf_counter()
-                out = self.rewriter.rewrite(text, mode="translate", target_language=target)
+                out = self.rewriter.rewrite(text, mode="translate", target_language=target_name)
                 self.metrics.record("inbound_llm_ms", (time.perf_counter() - t0) * 1000)
                 out = out or text
 
