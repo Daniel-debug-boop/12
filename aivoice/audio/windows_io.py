@@ -12,7 +12,7 @@ that the rest of the package keeps working without it.
 from __future__ import annotations
 
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 
 def is_windows() -> bool:
@@ -21,7 +21,7 @@ def is_windows() -> bool:
 
 def _sd():
     try:
-        import sounddevice as sd  # type: ignore
+        import sounddevice as sd
 
         return sd
     except Exception as exc:  # pragma: no cover - environment dependent
@@ -30,17 +30,17 @@ def _sd():
         ) from exc
 
 
-def list_devices() -> List[Dict[str, Any]]:
+def list_devices() -> list[dict[str, Any]]:
     """Return sounddevice's device list as plain dicts."""
     sd = _sd()
-    out: List[Dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     for idx, dev in enumerate(sd.query_devices()):
         out.append({"index": idx, "name": dev["name"], "max_input": dev["max_input_channels"],
                     "max_output": dev["max_output_channels"], "default_samplerate": dev["default_samplerate"]})
     return out
 
 
-def find_vb_cable() -> Optional[Dict[str, Any]]:
+def find_vb_cable() -> dict[str, Any] | None:
     """Locate the VB-CABLE input/output pair, or None if not installed."""
     devs = list_devices()
     cable_in = None  # device apps read from (CABLE Output)
@@ -49,11 +49,9 @@ def find_vb_cable() -> Optional[Dict[str, Any]]:
         name = d["name"].lower()
         if "cable" in name and d["max_input"] > 0 and cable_in is None:
             # Prefer "CABLE Output" as the capture side
-            if "output" in name or "cable" in name:
-                cable_in = d
+            cable_in = d
         if "cable" in name and d["max_output"] > 0 and cable_out is None:
-            if "input" in name or "cable" in name:
-                cable_out = d
+            cable_out = d
     if cable_in is None and cable_out is None:
         return None
     return {"input": cable_in, "output": cable_out}
@@ -85,5 +83,10 @@ def make_stream(callback, samplerate: int = 16000, blocksize: int = 512,
                      device=(input_device, output_device), callback=callback)
 
 
-__all__ = ["is_windows", "list_devices", "find_vb_cable",
-           "vb_cable_instructions", "make_stream"]
+__all__ = [
+    "find_vb_cable",
+    "is_windows",
+    "list_devices",
+    "make_stream",
+    "vb_cable_instructions",
+]

@@ -16,7 +16,7 @@ import random
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
 PORT = 8731
 
@@ -60,9 +60,9 @@ def _detect_hardware():
             sel = [a for a in download.ARTIFACTS
                    if a.tiers is None or info.tier in a.tiers]
             STATE["pack_size"] = sum(a.size for a in sel)
-        except Exception:
+        except Exception:  # noqa: BLE001
             STATE["pack_size"] = 0
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         STATE["hw_info"] = f"detection failed: {exc}"
         STATE["tier"] = "entry_cpu"
 
@@ -96,7 +96,7 @@ def _download_worker(tier):
         STATE["ready"] = True
         STATE["progress"]["done"] = True
         STATE["progress"]["file"] = "Ready!"
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         STATE["progress"]["error"] = str(exc)
     finally:
         STATE["downloading"] = False
@@ -294,7 +294,7 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(length) if length else b""
         try:
             data = json.loads(body) if body else {}
-        except Exception:
+        except Exception:  # noqa: BLE001
             data = {}
         if p == "/api/download":
             tier = data.get("tier", STATE["tier"])
@@ -330,7 +330,7 @@ def main() -> None:
         import webbrowser
 
         webbrowser.open(f"http://127.0.0.1:{PORT}")
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
     try:
         httpd.serve_forever()

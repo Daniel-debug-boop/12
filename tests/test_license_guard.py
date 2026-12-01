@@ -1,7 +1,4 @@
-import json
 from pathlib import Path
-
-import pytest
 
 from aivoice import license_guard as lg
 
@@ -25,7 +22,7 @@ def test_activate_rejects_bad_key(tmp_path: Path):
 
 def test_activate_accepts_generated_key(tmp_path: Path):
     good = lg.generate_key(lg.hardware_id(), expires=int(lg._now() + 3600))
-    ok, msg = lg.activate(good, root=tmp_path)
+    ok, _msg = lg.activate(good, root=tmp_path)
     assert ok is True
     assert lg.is_licensed(root=tmp_path)
 

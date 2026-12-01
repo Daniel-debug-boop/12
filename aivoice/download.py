@@ -26,7 +26,6 @@ from pathlib import Path
 
 from .config import PROJECT_ROOT
 from .errors import AIVoiceError, ModelMissingError
-from .hardware import TIER_ORDER, tier_at_least
 
 MODELS_DIR = PROJECT_ROOT / "models"
 MANIFEST = MODELS_DIR / "manifest.json"
@@ -36,7 +35,7 @@ MANIFEST = MODELS_DIR / "manifest.json"
 # acknowledgment: an enterprise buyer asks who accepted those terms.
 GEMMA_TERMS_URL = "https://ai.google.dev/gemma/terms"
 TERMS_ACK_VERSION = "1.0"
-TERMS_GROUPS = frozenset()  # all default models are MIT/Apache-2.0 (ungated)
+TERMS_GROUPS: frozenset[str] = frozenset()  # all default models are MIT/Apache-2.0 (ungated)
 _HF = "https://huggingface.co"
 _KOKORO = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1"
 _CHUNK = 1 << 20

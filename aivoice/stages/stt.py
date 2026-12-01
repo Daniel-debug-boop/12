@@ -224,14 +224,14 @@ class Transcriber:
                 if rescue_tr is not None:
                     try:
                         rescue_tr._model = None
-                    except Exception:  # noqa: BLE001
+                    except Exception:  # noqa: BLE001, S110
                         pass
                     del rescue_tr
                 try:
                     import gc
 
                     gc.collect()
-                except Exception:  # noqa: BLE001
+                except Exception:  # noqa: BLE001, S110
                     pass
         return first
 

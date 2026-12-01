@@ -26,7 +26,7 @@ def cap_gpu_memory(gpu_available: bool = True, fraction: float = 0.35) -> bool:
         if torch.cuda.is_available():
             torch.cuda.set_per_process_memory_fraction(fraction)
             return True
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
     try:
         import onnxruntime as ort
@@ -36,15 +36,15 @@ def cap_gpu_memory(gpu_available: bool = True, fraction: float = 0.35) -> bool:
         # onnxruntime arena / allocator tuning where supported
         try:
             opts.arena_extend_strategy = "kNextPowerOfTwo"
-        except Exception:
+        except Exception:  # noqa: BLE001, S110
             pass
         # mem_limit in bytes if the version supports it (roughly the fraction)
         try:
             opts.memory_limit = int((torch.cuda.max_memory_reserved() / 0.35) * fraction) if torch is not None and torch.cuda.is_available() else 0
-        except Exception:
+        except Exception:  # noqa: BLE001
             opts.memory_limit = 0
         return True
-    except Exception:
+    except Exception:  # noqa: BLE001
         return False
 
 
@@ -53,27 +53,26 @@ def lower_process_priority() -> bool:
     try:
         os.nice(10)
         return True
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
     try:
         import ctypes
 
         if os.name == "nt":
             # BELOW_NORMAL_PRIORITY_CLASS = 8
-            class_ = ctypes.windll.psapi
-            handle = ctypes.windll.kernel32.GetCurrentProcess()
-            prio = ctypes.windll.kernel32.GetPriorityClass(handle)
+            handle = ctypes.windll.kernel32.GetCurrentProcess()  # type: ignore[attr-defined]
+            prio = ctypes.windll.kernel32.GetPriorityClass(handle)  # type: ignore[attr-defined]
             if prio != 8:
-                ctypes.windll.kernel32.SetPriorityClass(handle, 8)
+                ctypes.windll.kernel32.SetPriorityClass(handle, 8)  # type: ignore[attr-defined]
             return True
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
     try:
         import subprocess
 
-        subprocess.Popen(["renice", "-n", "10", str(os.getpid())], check=False)
+        subprocess.Popen(["renice", "-n", "10", str(os.getpid())])
         return True
-    except Exception:
+    except Exception:  # noqa: BLE001
         return False
 
 
@@ -94,4 +93,4 @@ def apply_game_mode(mode: str, gpu_available: bool) -> bool:
     return lower_process_priority()
 
 
-__all__ = ["cap_gpu_memory", "lower_process_priority", "apply_game_mode"]
+__all__ = ["apply_game_mode", "cap_gpu_memory", "lower_process_priority"]
