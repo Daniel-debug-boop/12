@@ -59,18 +59,22 @@ Machine: 2 vCPU, 4096 MB, no GPU; Gemma 3 1B Q4_K_M, greedy decoding, 2 threads.
 
 ### Gate vs. decide-at-the-end (controlled A/B)
 
-Same process, same source, real model, three turns each. "Ungated" is the
-previous behaviour, forced by patching `partial_rewrite_is_viable` to always
-return `False`. Spoken text is identical in both.
+Each mode in its own process (a shared process lets the first mode warm the KV
+cache for the second), same source, real model, two repetitions of three turns
+each. "Ungated" reproduces the previous behaviour by patching
+`partial_rewrite_is_viable` to always return `False`. Spoken text is identical
+in both.
 
-| turn | ungated first audio | gated first audio |
-|------|--------------------:|------------------:|
-| 1 (includes prompt prefill) | 2915 ms | 2708 ms |
-| 2 | 821 ms | 722 ms |
-| 3 | 1103 ms | 645 ms |
+| run | ungated first audio (warm turns) | gated first audio (warm turns) | gate wait |
+|-----|---------------------------------:|-------------------------------:|----------:|
+| 1 | 773, 878 ms | 670, 632 ms | 614–683 ms |
+| 2 | 903, 839 ms | 703, 767 ms | 670–694 ms |
 
-Warm mean: **962 ms → 684 ms** (about 29% earlier), with the same audio and the
-same `source="llm"` decision.
+Warm mean: **848 ms → 693 ms** (about 18% earlier). First turn, which includes
+prompt prefill: 3099 ms → 2711 ms. The gate releases ~230 ms before generation
+ends on this sentence (gate wait ~650–690 ms against a ~920 ms turn), so the
+earlier claim of a 29% win came from a same-process measurement and was too
+optimistic.
 
 ### Simulated microphone, real models
 
@@ -103,8 +107,7 @@ python -m pytest tests/test_llm.py::test_partial_viability_is_monotone_and_never
 python -m pytest tests/test_pipeline.py -q
 
 # the controlled A/B (needs the downloaded models)
-python /tmp/gate_ab.py ungated
-python /tmp/gate_ab.py gated
+python scripts/bench_rewrite_gate.py
 ```
 
 `llm_gate_wait_ms` and the `llm_gate_released_early` counter are recorded by the

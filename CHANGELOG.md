@@ -24,9 +24,11 @@ All notable changes are recorded here. The format follows
   monotone coverage proof lands (`partial_rewrite_is_viable`), then streams from
   that token onward; a rewrite that never qualifies is replaced by the
   transcript before any audio is emitted, so spoken audio and the transcript can
-  no longer disagree. Measured on the reference box: warm first audio 962 ms ->
-  684 ms for identical speech, with `llm_gate_wait_ms` and the
-  `llm_gate_released_early` counter recorded. Proof and measurements:
+  no longer disagree. Measured on the reference box with each mode in its own
+  process: warm first audio 848 ms -> 693 ms for identical speech (first turn
+  3099 ms -> 2711 ms), with `llm_gate_wait_ms` and the
+  `llm_gate_released_early` counter recorded. Proof, measurements and the
+  reproducer (`scripts/bench_rewrite_gate.py`):
   [`docs/REWRITE_FIDELITY.md`](docs/REWRITE_FIDELITY.md).
 - LLM turns reuse the KV cache for the unchanged system prompt
   (`llm.cache_prompt`, on by default). The prompt is ~130 tokens and prefill is
