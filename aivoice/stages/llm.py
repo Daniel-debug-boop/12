@@ -392,7 +392,12 @@ class Rewriter:
         t0 = time.perf_counter()
         raw = "".join(self.stream(text, mode=mode, target_language=target_language, should_stop=should_stop))
         out = _trim_runaway(clean_llm_text(raw), text)
-        if mode == "rewrite" and out and not rewrite_preserves_content(text, out):
+        if (
+            mode == "rewrite"
+            and out
+            and self.cfg.meaning_preserve
+            and not rewrite_preserves_content(text, out)
+        ):
             log.warning("rejecting LLM rewrite with insufficient source-word retention")
             out = text
         if should_stop is None:

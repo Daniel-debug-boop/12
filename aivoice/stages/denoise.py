@@ -120,7 +120,7 @@ def spectral_gate(
     return out[:n]
 
 
-def _estimate_snr_db(x: np.ndarray, frame: int = 512) -> float:
+def estimate_snr_db(x: np.ndarray, frame: int = 512) -> float:
     if x.size < frame:
         return 0.0
     n_frames = x.size // frame
@@ -146,8 +146,11 @@ def apply_agc(
 
 
 class Denoiser:
-    def __init__(self, cfg: DenoiseConfig) -> None:
+    def __init__(self, cfg: DenoiseConfig, *, noise_gate_db: float = 15.0) -> None:
         self.cfg = cfg
+        # Adaptive tuning: the denoiser only gates below this SNR (default 15 dB,
+        # the empirically safe boundary - above it spectral subtraction hurts).
+        self.noise_gate_db = float(noise_gate_db)
         self.backend = cfg.backend
         if self.backend == "rnnoise":
             try:
@@ -176,10 +179,11 @@ class Denoiser:
                 log.warning("rnnoise failed (%s); using spectral", exc)
                 self.backend = "spectral"
 
-        snr = _estimate_snr_db(x)
-        # Only gate when there is audible noise. Above ~15 dB the gate hurts:
-        # whisper recovers clean speech better than a subtraction stage can.
-        if snr < 15.0:
+        snr = estimate_snr_db(x)
+        # Only gate when there is audible noise. Above the gate threshold the
+        # gate hurts: whisper recovers clean speech better than a subtraction
+        # stage can.
+        if snr < self.noise_gate_db:
             x = dc_block_highpass(x, sample_rate, self.cfg.highpass_hz)
             x = spectral_gate(
                 x,
@@ -243,8 +247,8 @@ class Denoiser:
         self.process(np.zeros(16000, dtype=np.float32), 16000)
 
 
-def build_denoiser(cfg: DenoiseConfig) -> Denoiser:
-    return Denoiser(cfg)
+def build_denoiser(cfg: DenoiseConfig, *, noise_gate_db: float = 15.0) -> Denoiser:
+    return Denoiser(cfg, noise_gate_db=noise_gate_db)
 
 
-__all__ = ["Denoiser", "apply_agc", "build_denoiser", "dc_block_highpass", "spectral_gate"]
+__all__ = ["Denoiser", "apply_agc", "build_denoiser", "dc_block_highpass", "estimate_snr_db", "spectral_gate"]

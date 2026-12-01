@@ -210,6 +210,10 @@ class LlmConfig:
     target_language: str = "English"
     glossary_path: str = "config/glossary.json"
     fast_skip: FastSkipConfig = field(default_factory=FastSkipConfig)
+    # Meaning-preserving rewrite: only accept a rewrite that retained the
+    # source's content (see stages.llm.rewrite_preserves_content); otherwise fall
+    # back to the transcript. On by default - correctness over a prettier rewrite.
+    meaning_preserve: bool = True
 
 
 @dataclass
@@ -301,6 +305,17 @@ class RuntimeConfig:
 
 
 @dataclass
+class AdaptiveConfig:
+    """Adaptive voice intelligence: adjust processing from noise, speech, hardware."""
+
+    enabled: bool = True
+    # Measured utterance SNR (dB) at or below which the denoise gate is raised.
+    noise_snr_db: float = 15.0
+    # Ceiling for the adaptive denoise strength (fraction of the configured value).
+    denoise_strength_max: float = 0.9
+
+
+@dataclass
 class Config:
     schema_version: int = CONFIG_SCHEMA_VERSION
     audio: AudioConfig = field(default_factory=AudioConfig)
@@ -312,6 +327,7 @@ class Config:
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
     inbound: InboundConfig = field(default_factory=InboundConfig)
     packs: PacksConfig = field(default_factory=PacksConfig)
+    adaptive: AdaptiveConfig = field(default_factory=AdaptiveConfig)
 
     # ------------------------------------------------------------------ #
     def resolve(self, value: str) -> Path:
@@ -379,6 +395,17 @@ class Config:
                               hint="terminal|notify|both|none")
         if self.runtime.profile_interval_s < 0.25:
             raise ConfigError("runtime.profile_interval_s must be >= 0.25")
+        if not isinstance(self.adaptive.enabled, bool):
+            raise ConfigError("adaptive.enabled must be a boolean")
+        if not 0.0 <= float(self.adaptive.noise_snr_db) <= 60.0:
+            raise ConfigError(
+                f"adaptive.noise_snr_db must be within [0, 60], got {self.adaptive.noise_snr_db}"
+            )
+        if not 0.0 < float(self.adaptive.denoise_strength_max) <= 1.0:
+            raise ConfigError(
+                "adaptive.denoise_strength_max must be within (0, 1], got "
+                f"{self.adaptive.denoise_strength_max}"
+            )
         if self.inbound.enabled and not self.inbound.target_language:
             raise ConfigError("inbound.target_language must be set when inbound is enabled")
         if self.llm.n_threads < 0 or self.stt.cpu_threads < 0 or self.tts.n_threads < 0:

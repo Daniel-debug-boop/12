@@ -30,13 +30,14 @@ import numpy as np
 
 from .audio.io import AudioCapture, open_player, read_wav, resolve_input, write_wav
 from .audio.vad import SpeechSegment, build_segmenter
-from .autoprofile import ProfileWatcher
+from .adaptive import decide_adaptive
+from .autoprofile import ProfileWatcher, set_dotted
 from .config import Config
 from .cue import Cue
 from .errors import AIVoiceError, ModelMissingError, StageError
 from .metrics import Metrics
 from .ptt import KeyListener, PttSegmenter, PttSocket, StdinToggle
-from .stages.denoise import build_denoiser
+from .stages.denoise import build_denoiser, estimate_snr_db
 from .stages.llm import (
     Rewriter,
     _trim_runaway,
@@ -94,7 +95,7 @@ class Pipeline:
         self.cfg = cfg
         self.metrics = metrics or Metrics(cfg.resolve(cfg.runtime.metrics_jsonl))
         self.glossary = Glossary.load(cfg.resolve(cfg.llm.glossary_path))
-        self.denoiser = build_denoiser(cfg.denoise)
+        self.denoiser = build_denoiser(cfg.denoise, noise_gate_db=cfg.adaptive.noise_snr_db)
         self.transcriber = Transcriber(cfg.stt, glossary_prompt=self.glossary.stt_prompt())
         self.rewriter = Rewriter(cfg.llm)
         self.synthesizer = Synthesizer(cfg.tts)
@@ -439,6 +440,7 @@ class Pipeline:
                 with self.metrics.timer("stt_ms"):
                     tr = self.transcriber.transcribe(clean, item.sample_rate)
                 self.metrics.record("stt_rtf", tr.latency_ms / max(1.0, tr.duration_s * 1000))
+                self._apply_adaptive(item.id, clean, tr)
                 # Speech end -> transcript ready, the part of the turn a caller
                 # waits through before any synthesis can start.
                 stt_done = time.perf_counter()
@@ -737,6 +739,46 @@ class Pipeline:
                 log.error("TTS failed: %s", exc)
             except Exception:
                 log.exception("unexpected TTS failure")
+
+    # ------------------------------------------------------------------ #
+    # Adaptive voice intelligence
+    # ------------------------------------------------------------------ #
+    def _apply_adaptive(self, uid: int, audio: np.ndarray, tr: Any) -> None:
+        """Auto-tune stage settings from the measured turn.
+
+        Noise (SNR) drives the denoise gate, speech confidence (plus whether a
+        transcript survived) drives the rewrite/rescue path, and the host's LLM
+        headroom drives whether a rewrite may run at all.  Applied through the
+        same dotted-key space the latency profiles use, so a tuned turn just
+        applies and the rest of the pipeline keeps its shape.
+        """
+        if not self.cfg.adaptive.enabled:
+            return
+        overrides = decide_adaptive(
+            snr_db=estimate_snr_db(audio),
+            stt_confidence=tr.avg_logprob,
+            recognized=bool((tr.text or "").strip()),
+            denoise_strength=self.cfg.denoise.strength,
+            llm_enabled=self.cfg.llm.enabled,
+            noise_snr_db=self.cfg.adaptive.noise_snr_db,
+            denoise_strength_max=self.cfg.adaptive.denoise_strength_max,
+            llm_accepts_terms=self._llm_terms_accepted,
+        )
+        applied: dict = {}
+        for dotted, value in overrides.items():
+            set_dotted(self.cfg, dotted, value)
+            applied[dotted] = value
+        if applied:
+            log.info("[%d] adaptive overrides -> %s", uid, applied)
+
+    @property
+    def _llm_terms_accepted(self) -> bool:
+        try:
+            from .download import terms_accepted
+
+            return bool(terms_accepted())
+        except Exception:  # noqa: BLE001 - a licence probe must never kill the turn
+            return False
 
     # ------------------------------------------------------------------ #
     # Passthrough mode

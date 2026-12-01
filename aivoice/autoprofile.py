@@ -18,6 +18,7 @@ import subprocess
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from .errors import ConfigError
 
@@ -178,7 +179,8 @@ _ALLOWED = {
 }
 
 
-def _set_dotted(obj, key: str, value) -> None:
+def set_dotted(obj, key: str, value) -> Any:
+    """Set a dotted ``section.key`` path on a config object, creating nothing."""
     parts = key.split(".")
     cursor = obj
     for part in parts[:-1]:
@@ -193,6 +195,11 @@ def _set_dotted(obj, key: str, value) -> None:
     elif isinstance(current, str):
         value = str(value)
     setattr(cursor, parts[-1], value)
+    return value
+
+
+# Backwards-compatible alias for the pre-public name.
+_set_dotted = set_dotted
 
 
 def apply_profile(cfg, name: str) -> dict:
