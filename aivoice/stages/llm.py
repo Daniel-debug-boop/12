@@ -240,7 +240,15 @@ class Rewriter:
                     "or use `--profile fast_call` to skip LLM correction"
                 ),
             ) from exc
-        threads = self.cfg.n_threads or max(1, min(8, os.cpu_count() or 4))
+        if self.cfg.n_threads and self.cfg.n_threads > 0:
+            threads = self.cfg.n_threads
+        else:
+            try:
+                from .hardware import physical_cores
+
+                threads = max(1, min(8, physical_cores()))
+            except Exception:  # noqa: BLE001
+                threads = max(1, min(8, os.cpu_count() or 4))
         gpu_layers = gpu_layers_for(self.cfg.backend)
         if self.cfg.backend == "oci":
             log.info(

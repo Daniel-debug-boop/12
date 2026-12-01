@@ -100,7 +100,7 @@ class VadConfig:
     # 250 ms is the validated fast setting: same WER on NOIZEUS clean, sp07 and
     # 10 dB street clips. The tail is cut 100 ms after the last speech sample,
     # so 150 ms of trim clipped a trailing fricative ("actress") and is not safe.
-    min_silence_ms: int = 350
+    min_silence_ms: int = 220
     pre_roll_ms: int = 300
     max_utterance_s: float = 20.0
     model_path: str = "models/silero_vad_int8.onnx"
@@ -125,8 +125,9 @@ class SttConfig:
     model: str = "models/faster-whisper-base.en"
     device: str = "cpu"
     compute_type: str = "int8"
-    # beam 2 costs ~1.5x tiny beam-1 and materially improves noisy decoding.
-    beam_size: int = 2
+    # beam 1 is the fast default for Tier 1/2 (CPU) laptops; raise to 2-5 for
+    # noisy audio if latency budget allows.
+    beam_size: int = 1
     language: str | None = None  # None => auto-detect (en/ur/hi all supported)
     cpu_threads: int = 0  # 0 => auto
     condition_on_previous_text: bool = False
@@ -157,7 +158,7 @@ class SttConfig:
 @dataclass
 class LlmConfig:
     enabled: bool = True
-    model_path: str = "models/google_gemma-3-1b-it-Q4_K_M.gguf"
+    model_path: str = "models/qwen2.5-1.5b-instruct-q4_k_m.gguf"
     # Which engine runs the model.  "auto" leaves layer placement alone (CPU),
     # a concrete local backend offloads to that GPU, and "oci" names the cloud
     # target for the doctor row — llama.cpp cannot use a remote GPU, so an
@@ -171,7 +172,7 @@ class LlmConfig:
     # reference box) and costs nothing in quality: it only changes how the
     # unchanged prompt is fed to the model.
     n_batch: int = 256
-    n_threads: int = 2  # 0 => physical cores
+    n_threads: int = 0  # 0 => physical cores (auto)
     max_tokens: int = 32
     # Reuse the KV cache for the unchanged system prompt between turns. The
     # prompt is ~130 tokens and prefill is the largest fixed cost per turn on
@@ -214,7 +215,7 @@ class LlmConfig:
 @dataclass
 class TtsConfig:
     enabled: bool = True
-    backend: str = "piper"  # piper | kokoro | espeak | command | none
+    backend: str = "kokoro"  # kokoro | piper | espeak | command | none | chatterbox
     # Piper is ~10x faster than Kokoro on CPU (RTF ~0.1 vs ~1.0), which is what
     # keeps synthesis off the critical path on a 2-core box. Kokoro stays
     # available as a fallback when the Piper voice is not downloaded.
@@ -236,7 +237,7 @@ class TtsConfig:
     speed: float = 1.0
     sample_rate: int = 24000
     max_chars: int = 240  # Kokoro quality degrades on very long inputs
-    first_chunk_min_chars: int = 12  # start speaking as early as possible
+    first_chunk_min_chars: int = 10  # start speaking as early as possible (5-word first clause)
     # `command` backend: any zero-shot cloner (OpenVoice V2, Chatterbox, F5-TTS)
     # can be plugged in without bloating the core install. Tokens are formatted
     # with {text} {out} {ref} {cache} {lang} {voice}.
@@ -355,7 +356,7 @@ class Config:
             )
         if self.denoise.backend not in ("spectral", "none", "rnnoise", "deepfilter"):
             raise ConfigError(f"denoise.backend={self.denoise.backend!r} invalid")
-        if self.tts.backend not in ("piper", "kokoro", "espeak", "command", "none"):
+        if self.tts.backend not in ("piper", "kokoro", "espeak", "command", "none", "chatterbox"):
             raise ConfigError(f"tts.backend={self.tts.backend!r} invalid",
                               hint="piper|kokoro|espeak|command|none")
         if self.tts.backend == "command" and not self.tts.command:

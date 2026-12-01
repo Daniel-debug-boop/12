@@ -141,8 +141,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="expected SHA-256 of the pack archive (recommended for remote packs)",
     )
 
+    hw = sub.add_parser("hardware", parents=[common], help="detect hardware tier")
+    hw.set_defaults(func=cmd_hardware)
+
     dl = sub.add_parser("download", parents=[common], help="download the models")
-    dl.add_argument("--only", choices=["stt", "stt-extra", "vad", "llm", "tts", "kokoro"], default=None)
+    dl.add_argument("--only", choices=["stt", "stt-extra", "vad", "llm", "tts", "kokoro", "chatterbox"], default=None)
+    dl.add_argument("--tier", default=None, choices=["entry_cpu", "mid_tier", "gpu_ultra"], help="hardware tier (auto-detected if omitted)")
     dl.add_argument("--force", action="store_true")
     dl.add_argument("--verify", action="store_true")
     dl.add_argument(
@@ -570,6 +574,7 @@ def cmd_download(args) -> int:
             force=args.force,
             verify=args.verify,
             accepted_terms=getattr(args, "accept_model_terms", False),
+            tier=getattr(args, "tier", None),
         )
     except AIVoiceError as exc:
         return _fail(exc)
@@ -1271,6 +1276,17 @@ def _doctor_checks(cfg: Config) -> list[tuple[str, str, str]]:
     return rows
 
 
+def cmd_hardware(args) -> int:
+    from .hardware import detect_hardware, physical_cores
+
+    info = detect_hardware()
+    print(f"cpu cores (physical): {physical_cores()}")
+    print(f"ram: {info.ram_gb} GB")
+    print(f"gpu: {info.gpu_name or 'none'} ({info.vram_gb} GB VRAM)")
+    print(f"tier: {info.tier}")
+    return 0
+
+
 def cmd_doctor(args) -> int:
     cfg = _cfg(args)
     rows = _doctor_checks(cfg)
@@ -1523,7 +1539,7 @@ def main(argv: list[str] | None = None) -> int:
     handlers = {
         "run": cmd_run, "once": cmd_once, "say": cmd_say, "transcribe": cmd_transcribe,
         "inbound": cmd_inbound, "bench": cmd_bench, "selftest": cmd_selftest,
-        "doctor": cmd_doctor, "devices": cmd_devices, "route": cmd_route,
+        "doctor": cmd_doctor, "hardware": cmd_hardware, "devices": cmd_devices, "route": cmd_route,
         "profile": cmd_profile, "packs": cmd_packs, "download": cmd_download,
         "config": cmd_config, "glossary": cmd_glossary, "support": cmd_support,
         "setup": cmd_setup, "consent": cmd_consent, "license": cmd_license,

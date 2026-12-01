@@ -68,13 +68,13 @@ def test_doctor_warns_when_assistant_uses_its_own_virtual_mic():
 
 def test_doctor_model_checks_follow_the_selected_tts_backend():
     cfg = Config()
-    assert "tts" in _required_model_groups(cfg)
-    assert "kokoro" not in _required_model_groups(cfg)
+    assert "kokoro" in _required_model_groups(cfg)
+    assert "tts" not in _required_model_groups(cfg)
 
-    cfg.tts.backend = "kokoro"
+    cfg.tts.backend = "piper"
     groups = _required_model_groups(cfg)
-    assert "kokoro" in groups
-    assert "tts" not in groups
+    assert "tts" in groups
+    assert "kokoro" not in groups
 
 
 def test_passthrough_doctor_does_not_require_model_assets():

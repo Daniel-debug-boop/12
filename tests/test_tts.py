@@ -11,7 +11,7 @@ from aivoice.stages.tts import Synthesizer
 
 
 def test_expressive_route_requires_configured_command_and_cpu_headroom(monkeypatch):
-    synthesizer = Synthesizer(TtsConfig(expressive_command=["openvoice", "--text", "{text}"]))
+    synthesizer = Synthesizer(TtsConfig(backend="piper", expressive_command=["openvoice", "--text", "{text}"]))
     monkeypatch.setattr("aivoice.stages.tts.available_cpu_count", lambda: 2)
 
     assert not synthesizer._use_expressive_backend("That is wonderful!", "balanced")
@@ -44,7 +44,7 @@ def test_persistent_worker_is_preloaded_only_for_eligible_profiles(monkeypatch):
 
 
 def test_expressive_route_invokes_command_when_eligible(monkeypatch):
-    synthesizer = Synthesizer(TtsConfig(expressive_command=["openvoice", "--text", "{text}"]))
+    synthesizer = Synthesizer(TtsConfig(backend="piper", expressive_command=["openvoice", "--text", "{text}"]))
     monkeypatch.setattr("aivoice.stages.tts.available_cpu_count", lambda: 4)
     calls = []
 
@@ -66,7 +66,7 @@ def test_expressive_route_invokes_command_when_eligible(monkeypatch):
 
 
 def test_low_latency_profiles_always_keep_piper(monkeypatch):
-    synthesizer = Synthesizer(TtsConfig(expressive_command=["openvoice", "--text", "{text}"]))
+    synthesizer = Synthesizer(TtsConfig(backend="piper", expressive_command=["openvoice", "--text", "{text}"]))
     monkeypatch.setattr("aivoice.stages.tts.available_cpu_count", lambda: 8)
 
     assert not synthesizer._use_expressive_backend("That is wonderful!", "discord")

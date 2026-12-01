@@ -63,7 +63,7 @@ def test_full_first_run_writes_a_valid_config(tmp_path: Path) -> None:
     data = yaml.safe_load(result.config_path.read_text(encoding="utf-8"))
     assert data["audio"]["input_device"] == "Simulated Microphone"
     assert data["audio"]["output_device"] == "AI_Virtual_Mic"
-    assert data["tts"]["backend"] == "piper"
+    assert data["tts"]["backend"] == "kokoro"
 
     state = json.loads(result.state_path.read_text(encoding="utf-8"))
     assert state["simulated"] is True

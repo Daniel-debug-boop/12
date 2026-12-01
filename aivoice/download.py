@@ -26,6 +26,7 @@ from pathlib import Path
 
 from .config import PROJECT_ROOT
 from .errors import AIVoiceError, ModelMissingError
+from .hardware import TIER_ORDER, tier_at_least
 
 MODELS_DIR = PROJECT_ROOT / "models"
 MANIFEST = MODELS_DIR / "manifest.json"
@@ -35,7 +36,7 @@ MANIFEST = MODELS_DIR / "manifest.json"
 # acknowledgment: an enterprise buyer asks who accepted those terms.
 GEMMA_TERMS_URL = "https://ai.google.dev/gemma/terms"
 TERMS_ACK_VERSION = "1.0"
-TERMS_GROUPS = frozenset({"llm"})
+TERMS_GROUPS = frozenset()  # all default models are MIT/Apache-2.0 (ungated)
 _HF = "https://huggingface.co"
 _KOKORO = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1"
 _CHUNK = 1 << 20
@@ -49,6 +50,8 @@ class Artifact:
     dest: str
     size: int
     sha256: str | None = None
+    min_tier: str = "entry_cpu"
+    tiers: frozenset[str] | None = None
 
 
 ARTIFACTS: tuple[Artifact, ...] = (
@@ -96,14 +99,31 @@ ARTIFACTS: tuple[Artifact, ...] = (
              "faster-whisper-small.en/tokenizer.json", 2128466),
     Artifact("stt-extra", "whisper small.en vocab", f"{_HF}/Systran/faster-whisper-small.en/resolve/main/vocabulary.txt",
              "faster-whisper-small.en/vocabulary.txt", 422309),
+    # ---- STT: faster-whisper large-v3-turbo (gpu tier) ----
+    Artifact("stt", "whisper large-v3-turbo config", f"{_HF}/mobiuslabsgmbh/faster-whisper-large-v3-turbo/resolve/main/config.json",
+             "faster-whisper-large-v3-turbo/config.json", 0, None, tiers=frozenset({"gpu_ultra"})),
+    Artifact("stt", "whisper large-v3-turbo weights", f"{_HF}/mobiuslabsgmbh/faster-whisper-large-v3-turbo/resolve/main/model.bin",
+             "faster-whisper-large-v3-turbo/model.bin", 1617884929,
+             "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da", tiers=frozenset({"gpu_ultra"})),
+    Artifact("stt", "whisper large-v3-turbo preprocessor", f"{_HF}/mobiuslabsgmbh/faster-whisper-large-v3-turbo/resolve/main/preprocessor_config.json",
+             "faster-whisper-large-v3-turbo/preprocessor_config.json", 0, None, tiers=frozenset({"gpu_ultra"})),
+    Artifact("stt", "whisper large-v3-turbo tokenizer", f"{_HF}/mobiuslabsgmbh/faster-whisper-large-v3-turbo/resolve/main/tokenizer.json",
+             "faster-whisper-large-v3-turbo/tokenizer.json", 0, None, tiers=frozenset({"gpu_ultra"})),
+    Artifact("stt", "whisper large-v3-turbo vocab", f"{_HF}/mobiuslabsgmbh/faster-whisper-large-v3-turbo/resolve/main/vocabulary.json",
+             "faster-whisper-large-v3-turbo/vocabulary.json", 0, None, tiers=frozenset({"gpu_ultra"})),
     # ---- VAD: Silero v5 ONNX (uint8) ----
     Artifact("vad", "silero vad", f"{_HF}/onnx-community/silero-vad/resolve/main/onnx/model_uint8.onnx",
              "silero_vad_int8.onnx", 639335,
              "982c96dc518784fb9d19bc7f56cc8252473b020e4f2099f32049e4ad0b3b43e7"),
-    # ---- LLM: Gemma 3 1B Instruct Q4_K_M ----
-    Artifact("llm", "gemma 3 1b", f"{_HF}/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q4_K_M.gguf",
-             "google_gemma-3-1b-it-Q4_K_M.gguf", 806058496,
-             "12bf0fff8815d5f73a3c9b586bd8fee8e7b248c935de70dec367679873d0f29d"),
+    # ---- LLM: Qwen 2.5 1.5B Instruct Q4_K_M (Apache-2.0, ungated) ----
+    Artifact("llm", "qwen 2.5 1.5b", f"{_HF}/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+             "qwen2.5-1.5b-instruct-q4_k_m.gguf", 1117320736,
+             "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e", tiers=frozenset({"mid_tier"})),
+    # Qwen 2.5 variants per tier.
+    Artifact("llm", "qwen 2.5 0.5b", f"{_HF}/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+             "qwen2.5-0.5b-instruct-q4_k_m.gguf", 0, None, tiers=frozenset({"entry_cpu"})),
+    Artifact("llm", "qwen 2.5 3b", f"{_HF}/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
+             "qwen2.5-3b-instruct-q4_k_m.gguf", 0, None, tiers=frozenset({"gpu_ultra"})),
     # ---- Optional TTS: Kokoro-82M fp32 + voice styles ----
     # fp32 is deliberately the default: on CPUs without VNNI the int8 graph's
     # ConvInteger kernels are ~2x SLOWER than fp32 (measured), and fp32 sounds
@@ -237,7 +257,7 @@ def download_one(art: Artifact, *, force: bool = False, verify: bool = False) ->
     dest = MODELS_DIR / art.dest
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists() and not force:
-        if dest.stat().st_size == art.size:
+        if (not art.size) or dest.stat().st_size == art.size:
             if verify and art.sha256:
                 if _sha256(dest) != art.sha256:
                     print(f"  checksum mismatch for {art.dest}; re-downloading")
@@ -312,11 +332,21 @@ def download_all(
     verify: bool = False,
     accepted_terms: bool = False,
     root: str | Path | None = None,
+    tier: str | None = None,
 ) -> dict:
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    if only == "chatterbox":
+        print("Chatterbox TTS is installed via pip, not downloaded here.")
+        print("  pip install chatterbox-tts   (GPU recommended; model auto-downloads on first use)")
+        return {}
+    from .hardware import detect_hardware as _dh
+
+    if tier is None:
+        tier = _dh().tier
     selected = [
         a for a in ARTIFACTS
-        if a.group == only or (only is None and a.group != "kokoro")
+        if (a.group == only or (only is None and a.group in ("stt", "vad", "llm", "tts", "kokoro")))
+        and (only is not None or (a.tiers is None or tier in a.tiers))
     ]
     for group in {a.group for a in selected} & TERMS_GROUPS:
         if accepted_terms and not terms_accepted(root):
@@ -383,9 +413,7 @@ def verify_models(groups: set[str] | None = None) -> list[tuple[str, bool, str]]
 
 
 def models_present() -> bool:
-    return all(
-        (MODELS_DIR / a.dest).exists() for a in ARTIFACTS if a.group != "kokoro"
-    )
+    return all((MODELS_DIR / a.dest).exists() for a in ARTIFACTS)
 
 
 def disk_free_gb() -> float:

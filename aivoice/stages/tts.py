@@ -94,6 +94,7 @@ class Synthesizer:
         self.backend = cfg.backend
         self._kokoro = None
         self._piper: Any = None
+        self._chatterbox: Any = None
         self._piper_sr = cfg.sample_rate
         self._lock = threading.Lock()
         self._worker_lock = threading.Lock()
@@ -118,6 +119,13 @@ class Synthesizer:
                 self._path(self.cfg.piper_model_path).exists()
                 and self._path(self.cfg.piper_config_path).exists()
             )
+        if self.backend == "chatterbox":
+            try:
+                import chatterbox.tts  # noqa: F401
+
+                return True
+            except Exception:  # noqa: BLE001
+                return False
         return self._path(self.cfg.model_path).exists() and self._path(self.cfg.voices_path).exists()
 
     def load(self) -> None:
@@ -144,6 +152,11 @@ class Synthesizer:
                     ),
                 )
             self._load_piper(model, conf)
+            return
+        if self.backend == "chatterbox":
+            if self._chatterbox is not None:
+                return
+            self._load_chatterbox()
             return
         if self._kokoro is not None:
             return
@@ -197,6 +210,20 @@ class Synthesizer:
             model.name, threads, (time.perf_counter() - t0) * 1000,
         )
 
+    def _load_chatterbox(self) -> None:
+        try:
+            import torch
+            from chatterbox.tts import ChatterboxTTS
+        except ImportError as exc:  # pragma: no cover
+            raise StageError(
+                "chatterbox-tts is not installed",
+                hint="install the optional backend with `pip install chatterbox-tts` (GPU recommended)",
+            ) from exc
+        t0 = time.perf_counter()
+        device = "cuda" if (torch.cuda.is_available()) else "cpu"
+        self._chatterbox = ChatterboxTTS.from_pretrained(device=device)
+        log.info("TTS loaded: chatterbox (%s) in %.0f ms", device, (time.perf_counter() - t0) * 1000)
+
     def warmup(self, *, profile: str = "balanced") -> None:
         if self.backend in ("none", "command"):
             return
@@ -227,6 +254,19 @@ class Synthesizer:
                     return self._expressive_worker_synthesize(text)
                 return self._command(text, command=self.cfg.expressive_command)
             return self._piper_synthesize(text, profile=profile)
+        if self.backend == "chatterbox":
+            self.load()
+            assert self._chatterbox is not None
+            try:
+                with self._lock:
+                    wav = self._chatterbox.generate(text)
+            except Exception as exc:
+                raise StageError(f"Chatterbox synthesis failed: {exc}") from exc
+            if hasattr(wav, "detach"):
+                wav = wav.detach().cpu().numpy()
+            y = np.asarray(wav, dtype=np.float32).reshape(-1)
+            sr = getattr(self._chatterbox, "sr", self._sr)
+            return postprocess_audio(y, int(sr)), int(sr)
         self.load()
         assert self._kokoro is not None
         try:
