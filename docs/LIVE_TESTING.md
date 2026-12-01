@@ -99,6 +99,50 @@ longer needed. Initial model downloads contact the configured model hosts;
 inference uses the local models unless a custom external TTS command is
 configured.
 
+
+## Simulated live-call runs (no hardware)
+
+When no microphone or call app is available, the real pipeline threads can be
+driven from a synthetic or WAV source via
+[`scripts/stress_simulated_mic.py`](../scripts/stress_simulated_mic.py). These runs
+exercise the same VAD → denoise → STT → TTS queues and barge-in counters as a
+live call, and are what CI runs on every push.
+
+### CI smoke (`scripts/ci_sim_call.sh`)
+
+```bash
+./scripts/ci_sim_call.sh            # 20 s of synthetic audio at 4x
+```
+
+Measured on this repository (2 vCPU / 4 GB, `--mode vad`, `--source synth`,
+`--duration 20`, `--speed 4`):
+
+| Field | Value |
+|---|---|
+| Wall time | 5.2 s (RTF 3.81x) |
+| Utterances segmented | 3 |
+| Processed frames | 625 |
+| Peak RSS | 156 MB (ceiling 2048 MB) |
+| Exit code | 0 |
+
+### Longer soak
+
+```bash
+python scripts/stress_simulated_mic.py --mode vad --speed 8 --duration 300
+```
+
+Recommended before a release: run at least one `--mode full` pass against the
+NOIZEUS corpus (`--fetch-noizeus`) and confirm WER, first-audio latency and the
+RSS ceiling match [`docs/SIMULATED_MIC.md`](SIMULATED_MIC.md). Record the run's
+JSON report path in the release notes so the numbers are reproducible.
+
+### What the simulator does *not* cover
+
+It cannot exercise PulseAudio routing, audible barge-in, 30-minute sessions,
+device reconnects, or `aivoice inbound` feedback loops. Those remain on the
+hardware checklist above.
+
+
 ## Report a reproducible issue
 
 Include the operating system, CPU model/core allocation, audio backend, selected

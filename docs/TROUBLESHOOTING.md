@@ -486,3 +486,58 @@ or run `aivoice download` in a terminal and answer the prompt. Other groups
 (`stt`, `tts`, `vad`, `kokoro`) are not gated and can be fetched immediately. If
 you do not want the LLM at all, `--profile fast_call` and `--mode passthrough`
 run without it and need nothing accepted.
+
+## 17. Cold first turn is slow (prefill)
+
+The first rewrite of a session pays the full prefill cost (~2.0 s on 2 vCPU).
+Subsequent turns reuse the KV cache when `llm.cache_prompt` is enabled (the
+default) and drop to ~0.7-0.8 s. If every turn feels like the first:
+
+- Confirm `llm.cache_prompt: true` in the effective config (`aivoice config`).
+- Avoid `--profile accurate_rewrite` on the very first turn after a cold start;
+  warm the engine with one `aivoice selftest` first.
+- Do not set `AIVOICE__LLM__CACHE_PROMPT=false` unless debugging.
+
+## 18. Silence, push-to-talk and clipped words
+
+Push-to-talk boundaries are exact: Enter starts, Enter stops, and the utterance
+is finalised the moment you release. If words are clipped at the start or end:
+
+- Increase the lead-in: `--set vad.min_silence_ms=260` (default 250) or
+  `--set vad.speech_pad_ms=...` if exposed by your build.
+- Do not mix `--ptt` with VAD-driven endpointing in the same run; pick one.
+- For automatic (non-PTT) mode, raise `vad.min_silence_ms` if the engine cuts
+  you off mid-pause, or lower it if turns feel sluggish.
+- VAD needs at least ~250 ms of audio; very short utterances may be dropped by
+  the segmenter. Use `--ptt` for single-word replies.
+
+## 19. Glossary masks (`[[T0]]`) leak or drop a fact
+
+Masks are restored verbatim; if a mask survives into the spoken output, or a
+price/name disappears:
+
+- A mask in the output means the LLM did not restore it and the rewrite was
+  rejected - the corrected transcript should have been spoken instead. Check the
+  logs for `llm_rewrite_rejected`.
+- If a fact silently disappears, the glossary variant is probably too fuzzy:
+  tighten `protected_patterns` or add the exact spelling as a `canonical` term.
+- `aivoice glossary suggest` mines saved transcripts for near-misses; review
+  before adding anything automatically.
+- Masks are positional: reordering the transcript mid-call can detach a mask
+  from its fact. Keep edits to the glossary, not to live transcripts.
+
+## 20. Clear errors when audio devices or model terms are missing
+
+- No capture device / no PulseAudio: `aivoice doctor` lists the detected
+  devices and the exact package to install; `aivoice setup --simulate` runs the
+  whole flow against fakes so CI and containers never need hardware.
+- Gemma terms not accepted: `aivoice download` refuses the `llm` group until
+  `aivoice download --accept-model-terms` (or an interactive prompt) records
+  acceptance under `licenses/model-terms.json`. Other groups download
+  immediately.
+- Missing virtual mic: `aivoice route on` (or `scripts/virtual_mic.sh on`) is
+  idempotent; `aivoice route status` reports whether `AI_Clean_Microphone`
+  exists. Re-run after a PulseAudio/PipeWire restart.
+- Stale published wheel ignored: the installer caches a "no release" result for
+  only 5 minutes now; pass `--refresh-wheel` (or `--no-compile`, which always
+  re-probes) to pick up a wheel published moments ago.

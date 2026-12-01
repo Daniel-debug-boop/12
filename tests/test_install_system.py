@@ -103,6 +103,9 @@ def test_installer_explains_the_missing_release_instead_of_failing_obscurely() -
     assert "LLM_WHEEL_WORKFLOW" in text
     assert "llm-wheel-probe" in text
     assert "does not exist yet" in text
+    # A newly published wheel must not be ignored for up to a day.
+    assert "--refresh-wheel" in text
+    assert "PROBE_TTL_MIN=5" in text
 
 
 def test_build_script_builds_what_the_installer_expects() -> None:

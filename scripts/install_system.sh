@@ -26,7 +26,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 SKIP_APT=0; SKIP_MODELS=0; WITH_LLM=0; NO_LLM=0; LLM_FROM_SOURCE=0; CUDA=0
-SKIP_PIPER=0; DRY_RUN=0; NO_COMPILE=0; FORCE_LLM=0
+SKIP_PIPER=0; DRY_RUN=0; NO_COMPILE=0; FORCE_LLM=0; REFRESH_WHEEL=0
 PYTHON_BIN=""; JOBS=""; LLM_KIND="cpu"
 PRERPACK=""; FROM_PREPACK=""
 VENV="$ROOT/.venv"
@@ -36,7 +36,8 @@ WHEEL_CACHE="${AIVOICE_WHEEL_CACHE:-$HOME/.cache/aivoice/wheels}"
 # because the official index ships musl binaries for Linux.
 LLM_WHEEL_BASE="${AIVOICE_LLM_WHEEL_BASE:-https://github.com/${AIVOICE_REPO:-Daniel-debug-boop/KlangPipe}/releases/download/llm-wheel-v1}"
 LLM_WHEEL_WORKFLOW="https://github.com/${AIVOICE_REPO:-Daniel-debug-boop/KlangPipe}/actions/workflows/llm-wheel.yml"
-PROBE_FILE="$ROOT/.aivoice/llm-wheel-probe"   # remembers a missing release
+PROBE_FILE="$ROOT/.aivoice/llm-wheel-probe"   # remembers a missing release (short TTL)
+PROBE_TTL_MIN=5                                 # re-check quickly so a new publish is picked up
 
 # The project pins >=0.3.38 when compiling. Prebuilt wheels lag behind, so a
 # compatible wheel at or above this floor is accepted; the version used is shown.
@@ -68,6 +69,7 @@ while [[ $# -gt 0 ]]; do
     --llm-from-source)    WITH_LLM=1; LLM_FROM_SOURCE=1 ;;
     --no-compile)         WITH_LLM=1; NO_COMPILE=1 ;;
     --force-llm)          FORCE_LLM=1 ;;
+    --refresh-wheel)      REFRESH_WHEEL=1 ;;
     --wheel-base)         LLM_WHEEL_BASE="$2"; shift ;;
     --cuda)               WITH_LLM=1; LLM_KIND="cuda" ;;
     --metal)              WITH_LLM=1; LLM_KIND="metal" ;;
@@ -361,8 +363,8 @@ install_llm() {
   [[ "$variant" == "metal" ]] && variant="cpu"
   local note="" status=0 entry=""
   if [[ $LLM_FROM_SOURCE -eq 0 ]]; then
-    if [[ -f "$PROBE_FILE" && $WITH_LLM -eq 0 && $FORCE_LLM -eq 0 ]] \
-       && [[ -z "$(find "$PROBE_FILE" -mmin +1440 2>/dev/null)" ]]; then
+    if [[ $REFRESH_WHEEL -eq 0 && -f "$PROBE_FILE" && $WITH_LLM -eq 0 && $FORCE_LLM -eq 0 ]] \
+       && [[ -z "$(find "$PROBE_FILE" -mmin +$PROBE_TTL_MIN 2>/dev/null)" ]]; then
       note="the published-wheel release is not available yet (checked recently)"
     else
       entry="$(find_release_wheel "$variant")" || status=$?
