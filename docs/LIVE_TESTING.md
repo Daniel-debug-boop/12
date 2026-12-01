@@ -136,6 +136,28 @@ NOIZEUS corpus (`--fetch-noizeus`) and confirm WER, first-audio latency and the
 RSS ceiling match [`docs/SIMULATED_MIC.md`](SIMULATED_MIC.md). Record the run's
 JSON report path in the release notes so the numbers are reproducible.
 
+### Full-mode run (real models, 2026-12-01)
+
+Command: `python scripts/stress_simulated_mic.py --mode full --source synth --duration 8 --speed 2`
+(2 vCPU / 4 GB, faster-whisper tiny INT8, Piper medium, Gemma 3 1B Q4_K_M):
+
+| Field | Value |
+|---|---|
+| Wall time | 9.3 s for 8.0 s of audio (RTF 0.86x) |
+| Utterances segmented | 2 (STT done, guard skipped the rewrite) |
+| STT latency | 731-738 ms p50-p95 |
+| STT→first audio | 105-126 ms |
+| TTS latency | 101-120 ms |
+| Peak RSS | 829 MB (ceiling 2662 MB) |
+| Peak CPU | 1.36 of 2 cores (68%) |
+| Exit code | 0 |
+
+This is a **simulated** live call (synthetic audio, no PulseAudio, no real
+microphone or call app). It proves the real model threads, queues, barge-in
+counters and memory ceilings run end to end without hardware. It does **not**
+prove audible barge-in, device routing, or a 30-minute session; those remain
+on the hardware checklist above and require a machine with `/dev/snd`.
+
 ### What the simulator does *not* cover
 
 It cannot exercise PulseAudio routing, audible barge-in, 30-minute sessions,
