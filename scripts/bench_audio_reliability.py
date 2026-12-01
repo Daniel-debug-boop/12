@@ -22,7 +22,6 @@ import argparse
 import json
 import os
 import sys
-import time
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -38,6 +37,7 @@ from aivoice.audio.reliability import (
     RunResult,
     compute_wer,
     inject_dropout,
+    measure_e2e_latency,
     measure_lag,
     mix_for_condition,
     peak_rss_mb,
@@ -55,34 +55,17 @@ def _load_audio(path: Path) -> np.ndarray | None:
 
 
 def _find_condition_audio(audio_dir: Path) -> dict[str, np.ndarray]:
-    """Best-effort mapping of condition -> noise clip from the bench corpus."""
+    """Map condition -> a NOISE-ONLY clip from the bench corpus.
+
+    Only properly separated noise recordings (MS-SNSD) are used; the NOIZEUS
+    archives contain noisy *speech* and are deliberately not used as noise.
+    """
     out: dict[str, np.ndarray] = {}
-    # NOIZEUS archives: extract a representative noisy WAV if present.
-    for name, cond in (("street_10dB.zip", "street"), ("babble_5dB.zip", "overlapping_voices"),
-                      ("car_0dB.zip", "car")):
-        p = audio_dir / name
-        if p.exists():
-            # Reuse resolve_source-style extraction via zipfile.
-            import shutil
-            import tempfile
-            import zipfile
-            dest = Path(tempfile.mkdtemp(prefix="bench-"))
-            try:
-                with zipfile.ZipFile(p) as zf:
-                    members = [m for m in zf.namelist() if m.lower().endswith(".wav")]
-                    if members:
-                        members.sort(key=lambda n: ("clean" in n.lower(), n))
-                        target = dest / Path(members[0]).name
-                        with zf.open(members[0]) as src, target.open("wb") as dst:
-                            shutil.copyfileobj(src, dst)
-                        arr = _load_audio(target)
-                        if arr is not None:
-                            out[cond] = arr
-            except Exception:  # noqa: BLE001, S110
-                pass
-    # MS-SNSD direct clips.
-    for fname, cond in (("ms-snsd-fan.wav", "fan"), ("ms-snsd-babble.wav", "overlapping_voices"),
-                       ("ms-snsd-airport.wav", "street"), ("ms-snsd-vacuum.wav", "fan")):
+    # MS-SNSD noise-only clips (CC0/Microsoft, properly separated noise).
+    for fname, cond in (("ms-snsd-fan.wav", "fan"),
+                       ("ms-snsd-vacuum.wav", "fan"),
+                       ("ms-snsd-babble.wav", "overlapping_voices"),
+                       ("ms-snsd-airport.wav", "street")):
         p = audio_dir / fname
         if p.exists():
             arr = _load_audio(p)
@@ -133,10 +116,11 @@ def run_condition(
     result.reference = reference
     audio = mix_for_condition(speech, noise, condition, distance=distance,
                              second_speech=second_speech)
-    # Latency: time the STT (or a no-op pass) end to end.
-    t0 = time.monotonic()
+    # End-to-end latency through VAD segmentation + STT.
+    e2e = measure_e2e_latency(audio, _transcribe)
+    result.latency_s = e2e.get("latency_s")
+    # Transcript + WER from the full mixed clip.
     transcript = _transcribe(audio)
-    result.latency_s = time.monotonic() - t0
     if transcript is not None:
         result.transcript = transcript
         result.wer = compute_wer(reference, transcript) if reference else None
@@ -158,31 +142,66 @@ def run_long_session(speech: np.ndarray, passes: int = 3) -> dict[str, object]:
 
 
 def run_interruption(speech: np.ndarray) -> dict[str, object]:
+    # Deliberately drop a 1 s window mid-utterance, then verify the same audio
+    # path keeps processing frames and STT still produces a transcript.
     mid = len(speech) // 2
     audio = inject_dropout(speech, at_s=mid / SAMPLE_RATE, duration_s=1.0)
     lag = measure_lag(audio, speed=4.0)
-    # Recovery = frames processed after the dropout window.
-    recovered = lag["frames"] > 0 and lag["callback_errors"] == 0
+    transcript = None
+    try:
+        transcript = _transcribe(audio)
+    except Exception as exc:  # noqa: BLE001
+        transcript = f"ERROR: {exc}"
+    recovered = (
+        lag["frames"] > 0
+        and lag["callback_errors"] == 0
+        and transcript is not None
+        and not str(transcript).startswith("ERROR:")
+    )
     return {"frames": lag["frames"], "late_blocks": lag["late_blocks"],
-            "recovered": recovered, "callback_errors": lag["callback_errors"]}
+            "callback_errors": lag["callback_errors"], "transcript": transcript,
+            "recovered": recovered}
 
 
 def run_recovery(speech: np.ndarray) -> dict[str, object]:
-    # Simulate an STT error mid-run by transcribing empty + real audio; record
-    # whether the pipeline keeps going.
+    """Inject a one-shot STT failure and verify the same path recovers."""
     errors: list[str] = []
     recovered = True
-    try:
-        _transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32))
-    except Exception as exc:  # noqa: BLE001
-        errors.append(str(exc))
-        recovered = False
+    # Baseline must succeed first.
     try:
         _transcribe(speech[: SAMPLE_RATE])
     except Exception as exc:  # noqa: BLE001
-        errors.append(str(exc))
+        errors.append(f"baseline failed: {exc}")
         recovered = False
-    return {"errors": errors, "recovered": recovered}
+    # Inject a one-shot failure into _transcribe via a guarded wrapper.
+    failed_once = {"done": False}
+
+    def failing_transcribe(audio):
+        if not failed_once["done"]:
+            failed_once["done"] = True
+            raise RuntimeError("injected STT failure")
+        return _transcribe(audio)
+
+    # Temporarily replace the module-level name used by callers.
+    import scripts.bench_audio_reliability as _self
+    saved = _self._transcribe
+    _self._transcribe = failing_transcribe  # type: ignore[assignment]
+    try:
+        try:
+            failing_transcribe(speech[: SAMPLE_RATE])
+        except RuntimeError as exc:
+            errors.append(str(exc))
+        # After the injected failure, the real path must succeed again.
+        result = _self._transcribe(speech[: SAMPLE_RATE])
+        if result is None:
+            errors.append("post-failure transcription returned None")
+            recovered = False
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"recovery failed: {exc}")
+        recovered = False
+    finally:
+        _self._transcribe = saved
+    return {"errors": errors, "recovered": recovered and failed_once["done"]}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -249,7 +268,7 @@ def main(argv: list[str] | None = None) -> int:
     second = cadence_wav(args.duration, SAMPLE_RATE, seed=9)
 
     results: list[dict[str, object]] = []
-    for condition in ("quiet", "street", "fan", "overlapping_voices", "car"):
+    for condition in ("quiet", "street", "fan", "overlapping_voices"):
         noise = noise_map.get(condition)
         if condition == "quiet":
             noise = None
@@ -270,7 +289,7 @@ def main(argv: list[str] | None = None) -> int:
     recovery = run_recovery(speech)
 
     report = {
-        "host": {"pid": os.getpid()},
+        "host": {"pid": os.getpid(), "platform": sys.platform},
         "audio_dir": str(audio_dir),
         "speech_samples": int(speech.size),
         "reference": ref,
@@ -283,6 +302,7 @@ def main(argv: list[str] | None = None) -> int:
             "max_wer": max((r["wer"] for r in results if r["wer"] is not None), default=None),
             "max_late_blocks": max((r["late_blocks"] for r in results), default=0),
             "all_recovered": all(r.get("recovered", True) for r in results) and recovery["recovered"],
+            "notes": "Simulated mic/VAD/STT path; not live hardware mic-to-speaker. Validate on target hardware.",
         },
     }
 

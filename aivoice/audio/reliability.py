@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .noizeus import word_error_rate as _wer
+from .vad import VadConfig, segment_array
 
 try:
     import scipy.signal as _scipy_signal
@@ -222,6 +223,40 @@ def measure_lag(
         "elapsed_s": float(stats.elapsed_s),
     }
 
+
+def measure_e2e_latency(
+    audio: np.ndarray,
+    transcribe: Callable[[np.ndarray], str | None],
+    *,
+    sample_rate: int = 16_000,
+) -> dict[str, object]:
+    """Measure microphone -> first transcript latency through VAD + STT.
+
+    Segments ``audio`` with the energy VAD (always available, no model) and
+    transcribes the first utterance. Times from the start of processing to the
+    first completed transcript, i.e. the upstream portion of the live pipeline
+    (VAD segmentation + STT). TTS first-audio requires a synthesiser model and
+    is validated on hardware.
+    """
+    import time
+
+    cfg = VadConfig(backend="energy")
+    t0 = time.perf_counter()
+    try:
+        segments = segment_array(audio, sample_rate, cfg)
+    except Exception as exc:  # noqa: BLE001
+        return {"segments": 0, "latency_s": None, "error": str(exc), "transcript": None}
+    transcript = None
+    seg_count = len(segments)
+    if segments:
+        transcript = transcribe(segments[0].audio)
+    latency = time.perf_counter() - t0
+    return {
+        "segments": seg_count,
+        "first_segment_s": float(segments[0].start_s) if segments else None,
+        "latency_s": float(latency),
+        "transcript": transcript,
+    }
 
 @dataclass
 class RunResult:
