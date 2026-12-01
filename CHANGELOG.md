@@ -6,6 +6,21 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Published llama-cpp-python wheels**: `.github/workflows/llm-wheel.yml` builds
+  the engine once on `ubuntu-22.04` (CPU and CUDA) and attaches it to the
+  `llm-wheel-v1` release with a `<sha256>  <file>` index. This is the only way to
+  avoid a local compile, because both PyPI and the official index have no glibc
+  binary. `scripts/install_system.sh` gains `--no-compile` (published wheel or a
+  clear error, never a build), `--wheel-base URL` / `AIVOICE_LLM_WHEEL_BASE` for
+  mirrors, and CUDA detection via `nvidia-smi` so a GPU box resolves the CUDA
+  wheel without flags.
+- **Simulated live call in CI**: `scripts/ci_sim_call.sh` drives the real VAD,
+  denoise and queue threads from the simulated microphone (no models, ~5 s),
+  fails on zero processed frames or a peak RSS above 2400 MB, and runs as the
+  `sim-call` job on every push.
+
 ### Fixed
 
 - **Filler-heavy speech is rewritten instead of thrown away.** The rewrite
@@ -19,6 +34,9 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- `llm.n_batch` defaults to 256 (was 64): prompt prefill is batched larger, which
+  took the first gated turn from 2889 ms to 2468 ms to first audio on the 2-core
+  box. Quality is untouched - only how the unchanged prompt is fed changes.
 - **Rewrites are proven before they are spoken, without waiting for the last
   token.** `Pipeline._process_text` now holds rewrite tokens until the
   monotone coverage proof lands (`partial_rewrite_is_viable`), then streams from

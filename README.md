@@ -168,19 +168,32 @@ Or use the one-shot installer for the fast path:
 
 ### LLM engine: no 20-minute compile, and an offline bundle
 
-`llama-cpp-python` has no PyPI wheel, so `--with-llm` used to mean a 5-20 minute
-CPU build. The installer resolves it in tiers instead: a wheel it built earlier
-from `~/.cache/aivoice/wheels`, then a prebuilt wheel from the official
-llama.cpp index (libc-aware - the index's `linux_x86_64` 0.3.x wheels are musl
-builds and are rejected on glibc hosts), and only then a compile. The wheel it
-builds is cached, so the next install takes seconds.
+`llama-cpp-python` has no glibc wheel anywhere: PyPI ships an sdist, and the
+official prebuilt index publishes musl `linux_x86_64` binaries that a glibc host
+cannot load. The installer resolves the engine in tiers, cheapest first:
+
+1. **A wheel built by an earlier run** (`~/.cache/aivoice/wheels`) - seconds, offline.
+2. **The official index** - used where the binary actually loads (musl, macOS, Windows).
+3. **The published wheel** - built once by `.github/workflows/llm-wheel.yml` and
+   attached to the `llm-wheel-v1` release, for CPU **and** CUDA. This is the path
+   that installs without a compiler.
+4. **A local compile** - only if none of the above applies, and never with
+   `--no-compile`. The result is cached, so it happens at most once per machine.
 
 ```bash
-./scripts/install_system.sh                 # deps, models, LLM engine if a wheel exists
-./scripts/install_system.sh --with-llm      # ensure the LLM engine, compiling if needed
-./scripts/install_system.sh --llm-from-source   # force a compile
-./scripts/install_system.sh --dry-run       # show every step, change nothing
+./scripts/install_system.sh                # everything; GPU boxes pick the CUDA wheel
+./scripts/install_system.sh --no-compile   # one-click: published wheel or a clear error
+./scripts/install_system.sh --with-llm     # ensure the engine, compiling if it must
+./scripts/install_system.sh --dry-run      # show every step, change nothing
 ```
+
+An NVIDIA driver is detected with `nvidia-smi` and selects the CUDA wheel, which
+carries its runtime libraries - the target box needs a driver, not a CUDA
+toolkit. `--wheel-base URL` points the installer at a mirror of the release
+assets; `AIVOICE_LLM_WHEEL_BASE` does the same from the environment.
+
+The `llm-wheel` workflow publishes `<variant>/index.txt` (`<sha256>  <file>`) so
+the installer verifies what it downloads before installing it.
 
 **Prepack for other machines.** Build the slow parts once, then ship them:
 

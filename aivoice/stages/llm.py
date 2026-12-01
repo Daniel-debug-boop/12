@@ -15,6 +15,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 from ..config import PROJECT_ROOT, LlmConfig, gpu_layers_for
 from ..errors import ModelMissingError, StageError
@@ -101,7 +102,7 @@ def _match_words(source: Counter[str], output: Counter[str]) -> tuple[int, int]:
     missing = {word: count - matched.get(word, 0) for word, count in source.items()}
     missing = {word: count for word, count in missing.items() if count > 0}
     if missing:
-        stems = Counter()
+        stems: Counter[str] = Counter()
         for word, count in left.items():
             if count > 0:
                 stems[_stem(word)] += count
@@ -208,7 +209,7 @@ def _trim_runaway(output: str, source: str) -> str:
 class Rewriter:
     def __init__(self, cfg: LlmConfig) -> None:
         self.cfg = cfg
-        self._llm = None
+        self._llm: Any = None
         self._manual_template = False
 
     # ------------------------------------------------------------------ #

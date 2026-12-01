@@ -97,6 +97,23 @@ the rewrite stage always runs:
 Audio started ~970 ms before generation finished, and no `llm_rewrite_rejected`
 counter was recorded.
 
+### Current turn cost
+
+Gated, warm, 2-core reference box with the shipped defaults (`n_batch=256`):
+
+| stage | value |
+|-------|------:|
+| LLM first token | ~400 ms |
+| gate wait (first token → audio) | ~610 ms |
+| first audio, warm | 725–838 ms |
+| whole rewrite turn | 840–1050 ms |
+| first turn (prompt prefill) | 2468 ms (2889 ms at `n_batch=64`) |
+
+A rewrite turn is therefore about one second on CPU once the model is warm. A
+CUDA wheel from the `llm-wheel` release removes the prefill and decoding cost
+that dominates this number; the gate, the prompts and the acceptance rules are
+unchanged, so the quality contract does not move with the hardware.
+
 ## Reproduction
 
 ```bash

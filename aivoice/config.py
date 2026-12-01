@@ -142,7 +142,11 @@ class LlmConfig:
     # Tuned for a 2-core CPU: a tight context and token cap stop Gemma 1B Q4
     # from swinging up to 6 s per turn, and 2 threads avoids oversubscription.
     n_ctx: int = 512
-    n_batch: int = 64
+    # Prompt prefill is processed in batches of this size. 256 is measurably
+    # faster on the first turn (2889 -> 2468 ms to first audio on the 2-core
+    # reference box) and costs nothing in quality: it only changes how the
+    # unchanged prompt is fed to the model.
+    n_batch: int = 256
     n_threads: int = 2  # 0 => physical cores
     max_tokens: int = 32
     # Reuse the KV cache for the unchanged system prompt between turns. The

@@ -18,7 +18,7 @@ Model configuration during the run:
 |-------|------------------|
 | Denoise | built-in spectral gate |
 | STT | faster-whisper tiny, int8, beam 1, 2 threads |
-| LLM | Gemma 3 1B Instruct Q4_K_M, `n_ctx=512`, `n_batch=64`, `n_threads=2`, `max_tokens=32` |
+| LLM | Gemma 3 1B Instruct Q4_K_M, `n_ctx=512`, `n_batch=256`, `n_threads=2`, `max_tokens=32` |
 | TTS | Piper `en_US-lessac-medium` (default) |
 | VAD | Silero v5 int8, `min_silence_ms=350` |
 

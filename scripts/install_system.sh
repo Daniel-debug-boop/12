@@ -4,6 +4,8 @@
 #   ./scripts/install_system.sh                  # everything; the LLM engine uses a cached/prebuilt wheel
 #   ./scripts/install_system.sh --with-llm       # ensure llama-cpp-python, compiling only if no wheel exists
 #   ./scripts/install_system.sh --llm-from-source  # force a llama-cpp-python compile
+#   ./scripts/install_system.sh --no-compile     # never compile: use a published wheel or stop
+#   ./scripts/install_system.sh --cuda           # GPU: published CUDA wheel, compiled only if absent
 #   ./scripts/install_system.sh --skip-models    # deps only
 #   ./scripts/install_system.sh --no-llm         # never touch llama-cpp-python
 #   ./scripts/install_system.sh --cuda           # compile llama-cpp-python with CUDA (implies --with-llm)
@@ -24,10 +26,16 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 SKIP_APT=0; SKIP_MODELS=0; WITH_LLM=0; NO_LLM=0; LLM_FROM_SOURCE=0; CUDA=0
-SKIP_PIPER=0; DRY_RUN=0; PYTHON_BIN=""; JOBS=""; LLM_KIND="cpu"
+SKIP_PIPER=0; DRY_RUN=0; NO_COMPILE=0; FORCE_LLM=0
+PYTHON_BIN=""; JOBS=""; LLM_KIND="cpu"
 PRERPACK=""; FROM_PREPACK=""
 VENV="$ROOT/.venv"
 WHEEL_CACHE="${AIVOICE_WHEEL_CACHE:-$HOME/.cache/aivoice/wheels}"
+# Wheels built once by .github/workflows/llm-wheel.yml and published as a
+# release asset: the only way to get llama-cpp-python without a local compile,
+# because the official index ships musl binaries for Linux.
+LLM_WHEEL_BASE="${AIVOICE_LLM_WHEEL_BASE:-https://github.com/${AIVOICE_REPO:-Daniel-debug-boop/KlangPipe}/releases/download/llm-wheel-v1}"
+LLM_WHEEL_VERSION="0.3.38"
 
 # The project pins >=0.3.38 when compiling. Prebuilt wheels lag behind, so a
 # compatible wheel at or above this floor is accepted; the version used is shown.
@@ -47,7 +55,7 @@ run() {
   fi
 }
 
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -57,6 +65,9 @@ while [[ $# -gt 0 ]]; do
     --with-llm|--llm)     WITH_LLM=1 ;;
     --no-llm)             NO_LLM=1 ;;
     --llm-from-source)    WITH_LLM=1; LLM_FROM_SOURCE=1 ;;
+    --no-compile)         WITH_LLM=1; NO_COMPILE=1 ;;
+    --force-llm)          FORCE_LLM=1 ;;
+    --wheel-base)         LLM_WHEEL_BASE="$2"; shift ;;
     --cuda)               WITH_LLM=1; LLM_KIND="cuda" ;;
     --metal)              WITH_LLM=1; LLM_KIND="metal" ;;
     --jobs)               JOBS="$2"; shift ;;
@@ -92,6 +103,13 @@ esac
 LIBC="unknown"
 if [[ $PLATFORM == linux ]]; then
   if ldd --version 2>&1 | grep -qi musl; then LIBC="musl"; else LIBC="glibc"; fi
+fi
+
+# A GPU is the difference between a ~1 s rewrite and a ~10 s one, so a box with
+# an NVIDIA driver gets the CUDA wheel unless the caller chose otherwise.
+if [[ "$LLM_KIND" == "cpu" && $WITH_LLM -eq 1 ]] && have nvidia-smi && nvidia-smi -L >/dev/null 2>&1; then
+  info "NVIDIA GPU detected; selecting the CUDA wheel (override with --metal or a CPU wheel)"
+  LLM_KIND="cuda"
 fi
 
 # ---------------------------------------------------------------- system libs
@@ -214,6 +232,7 @@ except Exception:
 def version(text):
     return tuple(int(part) for part in text.split("."))
 
+
 def compatible(name):
     if not re.search(rf"-{re.escape(pytag)}-", name):
         return False
@@ -242,10 +261,37 @@ print(f"{index}/llama-cpp-python/{best}")
 PY
 }
 
+# A wheel built once in CI and attached to a release. The official index only
+# publishes musl `linux_x86_64` builds, which a glibc host cannot load, so this
+# is the path that installs without touching a compiler. The index file lists
+# `<filename> <sha256>` lines; api/variant layout keeps CPU and CUDA apart.
+find_release_wheel() {
+  local variant="$1" index name digest
+  index="$(curl -fsSL --max-time 20 "$LLM_WHEEL_BASE/$variant/index.txt" 2>/dev/null)" || return 1
+  [[ -n "$index" ]] || return 1
+  while read -r first second; do
+    [[ -z "$first" || "$first" == \#* ]] && continue
+    # Accept both orders: `sha256sum` writes "<hash>  <file>", some tools the
+    # opposite, and a hand-written index may list the file alone.
+    if [[ "$first" == llama_cpp_python-*.whl ]]; then
+      name="$first"; digest="${second:--}"
+    elif [[ "$second" == llama_cpp_python-*.whl ]]; then
+      name="$second"; digest="$first"
+    else
+      continue
+    fi
+    if [[ "$name" == *"-$PYTAG-"* ]] || [[ "$name" == *py3-none* && "$name" != *-cp* ]]; then
+      printf '%s/%s/%s %s\n' "$LLM_WHEEL_BASE" "$variant" "$name" "${digest:--}"
+      return 0
+    fi
+  done <<< "$index"
+  return 1
+}
+
 install_llm() {
   local current
   current="$(llm_installed_version)"
-  if [[ -n "$current" ]]; then
+  if [[ -n "$current" && $FORCE_LLM -eq 0 ]]; then
     info "LLM engine already installed: llama-cpp-python $current"
     return 0
   fi
@@ -255,7 +301,7 @@ install_llm() {
   # 1. A wheel built by an earlier run: seconds, offline.
   local cached
   cached="$(ls -1t "$WHEEL_CACHE"/llama_cpp_python-*.whl 2>/dev/null | head -1 || true)"
-  if [[ -n "$cached" ]] && [[ $LLM_FROM_SOURCE -eq 0 ]]; then
+  if [[ -n "$cached" ]] && [[ $LLM_FROM_SOURCE -eq 0 ]] && [[ $FORCE_LLM -eq 0 ]]; then
     info "installing cached wheel $(basename "$cached")"
     if install_local_wheel "$cached" && verify_llm; then
       return 0
@@ -273,6 +319,45 @@ install_llm() {
     warn "prebuilt wheel does not run on this host ($PLATFORM/$ARCH, $LIBC)"
   elif [[ $LLM_FROM_SOURCE -eq 0 ]]; then
     info "no compatible prebuilt wheel for $PLATFORM/$ARCH ($LIBC, $PYTAG)"
+  fi
+
+  # 3. A wheel built once by CI and published as a release asset.
+  local variant="$LLM_KIND"
+  [[ "$variant" == "metal" ]] && variant="cpu"
+  local entry url digest tmp
+  if [[ $LLM_FROM_SOURCE -eq 0 ]] && entry="$(find_release_wheel "$variant")"; then
+    url="${entry% *}"
+    digest="${entry#* }"
+    info "downloading published wheel (${variant}): $(basename "$url")"
+    tmp="$(mktemp -d)"
+    if run curl -fsSL --max-time 600 -o "$tmp/${url##*/}" "$url"; then
+      if [[ -n "$digest" && "$digest" != "-" ]] && have sha256sum; then
+        if ! printf '%s  %s\n' "$digest" "$tmp/${url##*/}" | sha256sum -c --quiet -; then
+          warn "published wheel checksum mismatch; ignoring it"
+          rm -rf "$tmp"
+          tmp=""
+        fi
+      fi
+    else
+      warn "could not download $url"
+      tmp=""
+    fi
+    if [[ -n "$tmp" ]]; then
+      if install_local_wheel "$tmp/${url##*/}" && verify_llm; then
+        cp -f "$tmp/${url##*/}" "$WHEEL_CACHE/" 2>/dev/null || true
+        info "installed from the published wheel (no compile)"
+        return 0
+      fi
+      warn "published wheel did not run on this host"
+    fi
+  elif [[ $LLM_FROM_SOURCE -eq 0 ]]; then
+    info "no published $variant wheel for $PYTAG at $LLM_WHEEL_BASE"
+  fi
+
+  if [[ $NO_COMPILE -eq 1 ]]; then
+    warn "--no-compile given and no usable wheel was found"
+    warn "publish one with the llm-wheel workflow, or drop --no-compile to build locally"
+    return 1
   fi
 
   # Without --with-llm, do not start a 20-minute compile unasked.
@@ -308,8 +393,9 @@ install_llm() {
   info "wheel cached in $WHEEL_CACHE for the next install"
 }
 
+LLM_OK=1
 if [[ -z "$FROM_PREPACK" && $NO_LLM -eq 0 ]]; then
-  install_llm || true
+  install_llm || LLM_OK=0
 fi
 
 # ---------------------------------------------------------------- models
@@ -487,6 +573,12 @@ if [[ $DRY_RUN -eq 1 ]]; then
   echo "  [dry-run] $PY -m aivoice doctor"
 else
   "$PY" -m aivoice doctor || true
+fi
+
+# --no-compile is an automation contract: either a published wheel installed or
+# the run fails, so a pipeline never silently ends up without the rewrite stage.
+if [[ $NO_COMPILE -eq 1 && $LLM_OK -eq 0 ]]; then
+  die "--no-compile was requested but no published wheel was available (see above)"
 fi
 
 cat <<EOF
