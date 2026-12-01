@@ -37,7 +37,13 @@ from .errors import AIVoiceError, ModelMissingError, StageError
 from .metrics import Metrics
 from .ptt import KeyListener, PttSegmenter, PttSocket, StdinToggle
 from .stages.denoise import build_denoiser
-from .stages.llm import Rewriter, clean_llm_text, rewrite_preserves_content
+from .stages.llm import (
+    Rewriter,
+    _trim_runaway,
+    clean_llm_text,
+    partial_rewrite_is_viable,
+    rewrite_preserves_content,
+)
 from .stages.stt import Transcriber
 from .stages.tts import Synthesizer
 from .text.chunker import SentenceChunker
@@ -558,6 +564,70 @@ class Pipeline:
             )
             for chunk in safe_chunker.feed(final) + safe_chunker.flush():
                 self._emit(job, chunk, source="llm")
+        elif mode == "rewrite":
+            # Gated streaming. A rewrite must be proven faithful before a single
+            # word of it is spoken, but waiting for the last token gives up the
+            # latency win of streaming. Coverage is monotone in the output, so
+            # the first partial that passes is a proof the final cannot fail:
+            # audio starts there and the decision is never revisited. Tokens
+            # that do not reach the threshold stay held, and a rewrite that
+            # finishes short is replaced by the transcript before any audio goes
+            # out - so spoken text and the transcript can never disagree.
+            held: list[str] = []
+            pieces: list[str] = []
+            released = False
+
+            def speak(chunk: str, source: str = "llm") -> None:
+                nonlocal emitted_any
+                emitted_any = True
+                chunks.append(chunk)
+                self._emit(job, chunk, source=source)
+
+            def release_held() -> None:
+                nonlocal released
+                released = True
+                gate_ms = (time.perf_counter() - (first_token_at or t0)) * 1000
+                self.metrics.record("llm_gate_wait_ms", gate_ms)
+                self.metrics.counter("llm_gate_released_early")
+                for chunk in chunker.feed("".join(held)):
+                    speak(chunk)
+
+            for piece in self.rewriter.stream(
+                masked.text, mode=mode, should_stop=lambda: self._is_stale(job.generation)
+            ):
+                if first_token_at is None:
+                    first_token_at = time.perf_counter()
+                    self.metrics.record("llm_first_token_ms", (first_token_at - t0) * 1000)
+                pieces.append(piece)
+                if released:
+                    for chunk in chunker.feed(piece):
+                        speak(chunk)
+                else:
+                    held.append(piece)
+                    partial = _trim_runaway(clean_llm_text("".join(held)), job.text)
+                    if partial_rewrite_is_viable(job.text, partial):
+                        release_held()
+                if self._is_stale(job.generation):
+                    break
+
+            candidate = _trim_runaway(clean_llm_text("".join(pieces)), job.text)
+            if released:
+                for chunk in chunker.flush():
+                    speak(chunk)
+                final = candidate or job.text
+            else:
+                safe_chunker = SentenceChunker(
+                    min_chars=18,
+                    max_chars=min(110, self.cfg.tts.max_chars),
+                    first_min_chars=self.cfg.tts.first_chunk_min_chars,
+                )
+                accepted = bool(candidate) and rewrite_preserves_content(job.text, candidate)
+                if not accepted and candidate:
+                    self.metrics.counter("llm_rewrite_rejected")
+                    log.warning("[%d] using transcript after low-retention rewrite", job.id)
+                final = candidate if accepted else job.text
+                for chunk in safe_chunker.feed(final) + safe_chunker.flush():
+                    speak(chunk, source="llm" if accepted else "fallback")
         else:
             for piece in self.rewriter.stream(
                 masked.text, mode=mode, should_stop=lambda: self._is_stale(job.generation)
@@ -566,32 +636,12 @@ class Pipeline:
                 if self._is_stale(job.generation):
                     break
             tail = chunker.flush()
-            raw = " ".join([*chunks, *tail])
-            candidate = clean_llm_text(raw)
-            final = candidate or job.text
-            if mode == "rewrite":
-                source = "llm"
-                if not candidate or not rewrite_preserves_content(job.text, candidate):
-                    final = job.text
-                    source = "fallback"
-                    if candidate:
-                        self.metrics.counter("llm_rewrite_rejected")
-                        log.warning("[%d] using transcript after low-retention rewrite", job.id)
-                safe_chunker = SentenceChunker(
-                    min_chars=18,
-                    max_chars=min(110, self.cfg.tts.max_chars),
-                    first_min_chars=self.cfg.tts.first_chunk_min_chars,
-                )
-                output_chunks = safe_chunker.feed(final) + safe_chunker.flush()
-                for chunk in output_chunks:
-                    emitted_any = True
-                    self._emit(job, chunk, source=source)
-            else:
-                for chunk in tail:
-                    emitted_any = True
-                    self._emit(job, chunk, source="llm")
-                if not emitted_any and not self._is_stale(job.generation):
-                    self._emit(job, job.text, source="fallback")
+            for chunk in tail:
+                emitted_any = True
+                self._emit(job, chunk, source="llm")
+            final = clean_llm_text(" ".join([*chunks, *tail])) or job.text
+            if not emitted_any and not self._is_stale(job.generation):
+                self._emit(job, job.text, source="fallback")
         self.metrics.record("llm_ms", (time.perf_counter() - t0) * 1000)
         if self.cfg.runtime.print_transcript:
             print(f"  -> {final}", flush=True)

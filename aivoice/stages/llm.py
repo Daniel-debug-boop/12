@@ -143,6 +143,28 @@ def rewrite_preserves_content(source: str, output: str) -> bool:
     return coverage >= _MIN_REWRITE_COVERAGE_TRIMMED and invented <= _MAX_INVENTED_WORDS
 
 
+def partial_rewrite_is_viable(source: str, partial: str) -> bool:
+    """True when a *partial* rewrite has already kept enough of the source.
+
+    The coverage ratio has a fixed denominator (the source) and a numerator that
+    only grows as more tokens arrive, so it is monotone non-decreasing in the
+    output. A partial that passes here therefore cannot fail the final
+    `rewrite_preserves_content` check: the pipeline can start speaking at that
+    point without ever having to retract a rejected rewrite.
+
+    Only the strict threshold is used. The trimmed-source allowance needs the
+    whole output to be certain, so it stays a decision for the end of the turn.
+    """
+    source_words = Counter(_content_words(source))
+    if not source_words:
+        return bool(partial.strip())
+    partial_words = Counter(_content_words(partial))
+    if not partial_words:
+        return False
+    retained, _dropped = _match_words(source_words, partial_words)
+    return retained / sum(source_words.values()) >= _MIN_REWRITE_COVERAGE
+
+
 def token_budget_for(text: str, cap: int) -> int:
     """Cap a rewrite to what its input can plausibly need.
 
@@ -364,6 +386,7 @@ class Rewriter:
 __all__ = [
     "Rewriter",
     "clean_llm_text",
+    "partial_rewrite_is_viable",
     "repeated_tail",
     "rewrite_preserves_content",
     "token_budget_for",

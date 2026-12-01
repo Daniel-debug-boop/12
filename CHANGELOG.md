@@ -19,6 +19,15 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- **Rewrites are proven before they are spoken, without waiting for the last
+  token.** `Pipeline._process_text` now holds rewrite tokens until the
+  monotone coverage proof lands (`partial_rewrite_is_viable`), then streams from
+  that token onward; a rewrite that never qualifies is replaced by the
+  transcript before any audio is emitted, so spoken audio and the transcript can
+  no longer disagree. Measured on the reference box: warm first audio 962 ms ->
+  684 ms for identical speech, with `llm_gate_wait_ms` and the
+  `llm_gate_released_early` counter recorded. Proof and measurements:
+  [`docs/REWRITE_FIDELITY.md`](docs/REWRITE_FIDELITY.md).
 - LLM turns reuse the KV cache for the unchanged system prompt
   (`llm.cache_prompt`, on by default). The prompt is ~130 tokens and prefill is
   the fixed cost of every turn on CPU, so this trims latency without changing

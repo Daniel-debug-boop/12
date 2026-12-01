@@ -119,3 +119,24 @@ def test_budget_helper_leaves_translation_and_explicit_caps_alone(monkeypatch):
     assert seen[0] == 17          # 3 words -> 3 * 3 + 8
     assert seen[1] == rw.cfg.max_tokens
     assert seen[2] == 99
+
+
+def test_partial_viability_is_monotone_and_never_optimistic():
+    """A partial that passes must imply the final passes - that is the proof."""
+    from aivoice.stages.llm import partial_rewrite_is_viable
+
+    source = (
+        "so um basically we was going to the the shop yesterday and it cost "
+        "too much money you know"
+    )
+    good = "We were going to the shop yesterday, and it cost too much money."
+    words = good.split()
+    seen = False
+    for i in range(1, len(words) + 1):
+        viable = partial_rewrite_is_viable(source, " ".join(words[:i]))
+        if seen:
+            assert viable, f"viability went backwards at {i} words"
+        seen = seen or viable
+    assert seen
+    # An unrelated partial never passes, so the gate cannot speak a hallucination.
+    assert not partial_rewrite_is_viable(source, "The weather is nice today and I like it.")

@@ -553,6 +553,7 @@ then select it with `--set tts.backend=kokoro`.
 | [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | Every common failure and its fix, per platform |
 | [`docs/LEGAL.md`](docs/LEGAL.md) | What GPL Piper and the Gemma Terms mean for distribution |
 | [`docs/LAUNCH_READINESS.md`](docs/LAUNCH_READINESS.md) | What is shipped and verified, and what only the owner can unblock |
+| [`docs/REWRITE_FIDELITY.md`](docs/REWRITE_FIDELITY.md) | Why a rewrite is proven before it is spoken, with the A/B latency and memory numbers |
 
 ---
 
