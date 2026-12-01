@@ -48,7 +48,9 @@ def hardware_id() -> str:
         p = Path(candidate)
         if p.exists():
             try:
-                return p.read_text(encoding="utf-8").strip()
+                val = p.read_text(encoding="utf-8").strip()
+                if val:
+                    return val
             except OSError:
                 pass
     # macOS
@@ -79,7 +81,15 @@ def hardware_id() -> str:
         except Exception:
             pass
     # Fallback: node (MAC-based) — not ideal but stable-ish
-    return str(uuid.getnode())
+    node = str(uuid.getnode())
+    if node and node not in ("", "000000000000000"):
+        return node
+    try:
+        import socket
+
+        return socket.gethostname()
+    except Exception:
+        return "unknown"
 
 
 def _trial_path(root=None) -> Path:

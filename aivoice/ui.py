@@ -30,6 +30,7 @@ STATE = {
                  "overall": 0.0, "speed_mbps": 0.0, "done": False, "error": ""},
     "ready": False,
     "running": False,
+    "gamemode": "entry_cpu",
     "language": "en",
     "ptt": "F9",
     "level": 0.0,
@@ -154,6 +155,13 @@ HTML = r"""<!DOCTYPE html>
        </select></div>
   <div class="row"><span class="label">Recommended pack</span>
        <span class="value" id="pack">…</span></div>
+  <div class="row" style="margin-top:14px;"><span class="label">Game Mode</span>
+       <span class="value" id="gm">entry_cpu</span></div>
+  <div style="display:flex;gap:8px;margin:10px 0;">
+    <button class="btn" style="background:var(--accent);margin:0;" onclick="setGameMode('entry_cpu')">Eco</button>
+    <button class="btn" style="background:var(--accent2);margin:0;" onclick="setGameMode('mid_tier')">Balanced</button>
+    <button class="btn" style="background:var(--danger);margin:0;" onclick="setGameMode('gpu_ultra')">Studio</button>
+  </div>
   <button class="btn" id="dlbtn" onclick="startDownload()">Download &amp; Set Up</button>
   <div class="bar-wrap">
     <div class="small" id="filelabel">Waiting to start…</div>
@@ -198,6 +206,8 @@ async function startDownload(){
   const mode=document.getElementById('mode').value;
   document.getElementById('dlbtn').disabled=true;
   document.getElementById('dlbtn').textContent='Downloading…';
+  await fetch('/api/gamemode',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({mode:mode})});
   await fetch('/api/download',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({tier:mode})});
   poll();
@@ -224,6 +234,8 @@ function toggle(){
   if(b.textContent==='OFF'){ b.textContent='ON'; b.className='toggle btn-ok'; }
   else { b.textContent='OFF'; b.className='toggle btn-danger'; }
 }
+function setGameMode(m){ fetch('/api/gamemode',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({mode:m})}); document.getElementById('gm').textContent=m; }
 function setLang(){ fetch('/api/lang',{method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify({lang:document.getElementById('lang').value})}); }
 function recordClone(){
@@ -292,6 +304,9 @@ class Handler(BaseHTTPRequestHandler):
         elif p == "/api/toggle":
             STATE["running"] = not STATE["running"]
             self._json({"running": STATE["running"]})
+        elif p == "/api/gamemode":
+            STATE["gamemode"] = data.get("mode", "entry_cpu")
+            self._json({"ok": True, "mode": STATE["gamemode"]})
         elif p == "/api/lang":
             STATE["language"] = data.get("lang", "en")
             self._json({"ok": True})
