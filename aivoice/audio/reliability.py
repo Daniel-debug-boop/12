@@ -45,6 +45,7 @@ CONDITIONS: dict[str, ConditionSpec] = {
     "street": ConditionSpec("street", 10.0, "Street noise mixed at 10 dB SNR."),
     "fan": ConditionSpec("fan", 5.0, "Fan/AC noise mixed at 5 dB SNR."),
     "overlapping_voices": ConditionSpec("overlapping_voices", 0.0, "Two speakers overlapping (babble) at 0 dB SNR."),
+    "car": ConditionSpec("car", 0.0, "Car noise at 0 dB SNR."),
 }
 
 

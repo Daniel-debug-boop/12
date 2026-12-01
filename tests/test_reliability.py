@@ -50,7 +50,7 @@ def test_mix_for_condition_all():
     speech = np.ones(SR, dtype=np.float32) * 0.3
     noise = np.ones(SR, dtype=np.float32) * 0.1
     second = np.ones(SR, dtype=np.float32) * 0.2
-    for cond in ("quiet", "street", "fan", "overlapping_voices"):
+    for cond in ("quiet", "street", "fan", "overlapping_voices", "car"):
         for dist in ("near", "mid", "far"):
             out = reliability.mix_for_condition(speech, noise, cond, distance=dist,
                                                 second_speech=second)

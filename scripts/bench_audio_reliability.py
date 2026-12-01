@@ -208,12 +208,19 @@ def main(argv: list[str] | None = None) -> int:
                 with zipfile.ZipFile(p) as zf:
                     members = [m for m in zf.namelist() if m.lower().endswith(".wav")]
                     if members:
-                        target = dest / Path(members[0]).name
-                        with zf.open(members[0]) as src, target.open("wb") as dst:
+                        # Prefer a *clean* clip (NOIZEUS clean.zip holds only
+                        # clean speech, but a mixed archive may hold both).
+                        from aivoice.audio.noizeus import parse_clip as _parse_clip
+
+                        clean_members = [m for m in members if _parse_clip(m) is not None and _parse_clip(m).clean]
+                        pool = clean_members if clean_members else members
+                        pool.sort(key=lambda n: (_parse_clip(n).sentence_id if _parse_clip(n) is not None else "zz", n))
+                        chosen = pool[0]
+                        target = dest / Path(chosen).name
+                        with zf.open(chosen) as src, target.open("wb") as dst:
                             shutil.copyfileobj(src, dst)
                         speech = _load_audio(target)
-                        from aivoice.audio.noizeus import parse_clip as _parse_clip
-                        clip = _parse_clip(members[0])
+                        clip = _parse_clip(chosen)
                         if clip is not None:
                             ref = clip.reference
             except Exception:  # noqa: BLE001, S110
@@ -227,7 +234,7 @@ def main(argv: list[str] | None = None) -> int:
     second = cadence_wav(args.duration, SAMPLE_RATE, seed=9)
 
     results: list[dict[str, object]] = []
-    for condition in ("quiet", "street", "fan", "overlapping_voices"):
+    for condition in ("quiet", "street", "fan", "overlapping_voices", "car"):
         noise = noise_map.get(condition)
         if condition == "quiet":
             noise = None
