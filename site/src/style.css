@@ -655,6 +655,54 @@ main [id] { scroll-margin-top: 104px; }
   .nav__links { gap: 16px; font-size: 12px; }
 }
 
+
+/* ---------- ambient background ---------- */
+
+/*
+ * A white page with a slow aurora that leans toward the pointer. Two fixed
+ * pseudo-elements keep it out of layout and off the paint path for content;
+ * the coordinates come from CSS variables that main.js eases toward the cursor.
+ */
+body { background: var(--cream); }
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: -12%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      34% 38% at var(--mx, 18%) var(--my, 20%),
+      rgba(45, 90, 60, 0.2),
+      transparent 72%
+    ),
+    radial-gradient(
+      30% 34% at calc(100% - var(--mx, 18%)) calc(100% - var(--my, 20%)),
+      rgba(196, 167, 0, 0.16),
+      transparent 74%
+    ),
+    radial-gradient(
+      26% 30% at var(--nx, 78%) var(--ny, 72%),
+      rgba(224, 142, 96, 0.13),
+      transparent 76%
+    );
+}
+
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0.04;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body::before { display: none; }
+}
+
 /* ---------- footer ---------- */
 
 .footer {
@@ -684,12 +732,13 @@ main [id] { scroll-margin-top: 104px; }
 
 /* ---------- reveal / scroll reveal ---------- */
 
-.reveal {
+.reveal { opacity: 1; transform: none; }
+.js .reveal {
   opacity: 0;
   transform: translateY(28px);
   transition: opacity 1s var(--ease), transform 1s var(--ease);
 }
-.reveal.is-in {
+.js .reveal.is-in {
   opacity: 1; transform: none;
 }
 
@@ -702,7 +751,7 @@ main [id] { scroll-margin-top: 104px; }
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
   }
-  .reveal { opacity: 1; transform: none; }
+  .js .reveal { opacity: 1; transform: none; }
   .cursor { display: none; }
 }
 
@@ -1285,8 +1334,84 @@ button:focus-visible, a:focus-visible {
   text-overflow: ellipsis;
 }
 
+/* ---------- compact mobile menu ---------- */
+
+.nav__toggle {
+  display: none;
+  position: absolute;
+  right: calc(var(--pad) + 46px);
+  width: 40px; height: 40px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.nav__toggle span {
+  display: block;
+  width: 18px; height: 1.5px;
+  background: var(--ink);
+  transition: transform 0.3s var(--ease), opacity 0.2s linear;
+}
+
+.nav.is-open .nav__toggle span:first-child { transform: translateY(3.25px) rotate(45deg); }
+.nav.is-open .nav__toggle span:last-child { transform: translateY(-3.25px) rotate(-45deg); }
+
 @media (max-width: 560px) {
-  .nav__links { display: none; }
+  .nav__toggle { display: flex; }
+
+  /*
+   * A transform or backdrop-filter on .nav makes it the containing block for
+   * fixed children, and the menu would then be sized by its own grid column
+   * (justify-self: end shrink-fits it). Drop both on phones: the menu is a
+   * viewport-width sheet, and the scrolled nav stays opaque instead of
+   * frosted.
+   */
+  .nav.is-scrolled {
+    transform: none;
+    backdrop-filter: none;
+    background: var(--cream);
+  }
+
+  .nav__links {
+    position: fixed;
+    inset: 80px 0 auto;
+    justify-self: stretch;
+    width: auto;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    padding: 8px var(--pad) 20px;
+    background: color-mix(in srgb, var(--cream) 97%, transparent);
+    backdrop-filter: blur(18px);
+    border-bottom: 1px solid var(--line);
+    box-shadow: 0 28px 44px -34px rgba(13, 13, 13, 0.5);
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-10px);
+    transition: opacity 0.3s var(--ease), transform 0.3s var(--ease),
+      visibility 0.3s var(--ease);
+    pointer-events: none;
+  }
+
+  .nav.is-open .nav__links {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+    pointer-events: auto;
+  }
+
+  .nav__links a {
+    width: 100%;
+    padding: 14px 0;
+    font-size: 15px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .nav__links a:last-child { border-bottom: 0; }
+  .nav__links a::after { display: none; }
 }
 
 @media (max-width: 640px) {

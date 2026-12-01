@@ -3,17 +3,31 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>AIVoice — real-time voice, on CPU</title>
+    <title>KlangPipe — real-time voice, on CPU</title>
     <meta
       name="description"
-      content="AIVoice denoises, transcribes, corrects names and prices, then speaks into a virtual microphone. Real-time voice on CPU, entirely on your machine."
+      content="KlangPipe denoises, transcribes, corrects names and prices, then speaks into a virtual microphone. Real-time voice on CPU, entirely on your machine."
     />
     <meta name="theme-color" content="#fdfdfa" />
-    <meta property="og:title" content="AIVoice — real-time voice on CPU" />
+    <meta property="og:title" content="KlangPipe — real-time voice on CPU" />
     <meta
       property="og:description"
       content="Denoise → transcribe → glossary-pinned wording → synthesis into a virtual microphone."
     />
+    <script>
+      // Progressive enhancement: .reveal blocks are visible by default and are
+      // only hidden once this script has run. If the module graph throws — or
+      // never boots — the page falls back to plain, readable content.
+      document.documentElement.classList.add("js");
+      window.addEventListener("error", () =>
+        document.documentElement.classList.remove("js"),
+      );
+      window.setTimeout(() => {
+        if (!document.documentElement.classList.contains("revealed")) {
+          document.documentElement.classList.remove("js");
+        }
+      }, 2500);
+    </script>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
@@ -22,15 +36,26 @@
     <a class="skip" href="#top">Skip to content</a>
 
     <header class="nav" id="nav">
-      <a class="brand" href="#top" aria-label="AIVoice home">AIVoice<sup>®</sup></a>
+      <a class="brand" href="#top" aria-label="KlangPipe home">KlangPipe<sup>®</sup></a>
       <p class="nav__role">Real-time voice, on CPU</p>
-      <nav class="nav__links" aria-label="Sections">
+      <nav class="nav__links" id="nav-menu" aria-label="Sections">
         <a href="#pipeline">Pipeline</a>
         <a href="#numbers">Numbers</a>
         <a href="#glossary">Glossary</a>
         <a href="#backends">Backends</a>
         <a href="#install">Install</a>
       </nav>
+      <button
+        class="nav__toggle"
+        id="nav-toggle"
+        type="button"
+        aria-expanded="false"
+        aria-controls="nav-menu"
+        aria-label="Open navigation menu"
+      >
+        <span aria-hidden="true"></span>
+        <span aria-hidden="true"></span>
+      </button>
       <button class="sound" id="sound" type="button" aria-label="Pause or resume the 3D animation" aria-pressed="true">
         <i></i><i></i><i></i><i></i>
       </button>
@@ -49,7 +74,7 @@
         </div>
 
         <div class="scene" id="scene">
-          <canvas id="scene-canvas" aria-label="Interactive 3D model of the AIVoice pipeline"></canvas>
+          <canvas id="scene-canvas" aria-label="Interactive 3D model of the KlangPipe pipeline"></canvas>
           <div class="scene__fallback" id="scene-fallback" hidden>
             Interactive 3D needs WebGL. The pipeline is described below.
           </div>
@@ -195,7 +220,7 @@ scanned 37 file(s) · 4.2 MB · 1,204 transcript(s)
           <p class="eyebrow eyebrow--cream">Hardware</p>
           <h2>Whichever silicon<br />you have.</h2>
           <p>
-            One install. AIVoice probes the machine at startup, picks a
+            One install. KlangPipe probes the machine at startup, picks a
             compatible GPU backend when it finds one, and falls back to CPU when
             it doesn't. An explicit <code>llm.backend</code> always wins.
           </p>
@@ -215,7 +240,7 @@ scanned 37 file(s) · 4.2 MB · 1,204 transcript(s)
             <h3>Free VRAM is a gate, not a guess.</h3>
             <p>
               Gemma 3 1B Q4_K_M is 806 MB of weights; Kokoro-82M adds 354 MB.
-              AIVoice compares the model footprint plus headroom against free
+              KlangPipe compares the model footprint plus headroom against free
               VRAM and free RAM before it offloads a layer. Tight headroom keeps
               the stage on CPU instead of thrashing.
             </p>
@@ -287,7 +312,7 @@ scanned 37 file(s) · 4.2 MB · 1,204 transcript(s)
       <p class="footer__word">AIVOICE</p>
       <div class="footer__bottom">
         <span>MIT core · GPL-3.0 Piper · Gemma Terms</span>
-        <span>© 2026 AIVoice / KlangPipe</span>
+        <span>© 2026 KlangPipe</span>
       </div>
     </footer>
 

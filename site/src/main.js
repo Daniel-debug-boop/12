@@ -33,6 +33,97 @@ function initNav() {
   window.addEventListener("scroll", onScroll, { passive: true });
 }
 
+function initNavMenu() {
+  const nav = $("#nav");
+  const toggle = $("#nav-toggle");
+  const menu = $("#nav-menu");
+  if (!nav || !toggle || !menu) return;
+
+  const setOpen = (open) => {
+    nav.classList.toggle("is-open", open);
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.setAttribute(
+      "aria-label",
+      open ? "Close navigation menu" : "Open navigation menu",
+    );
+  };
+  const isOpen = () => nav.classList.contains("is-open");
+
+  toggle.addEventListener("click", () => setOpen(!isOpen()));
+  menu.addEventListener("click", (event) => {
+    if (event.target.closest("a")) setOpen(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !isOpen()) return;
+    setOpen(false);
+    toggle.focus();
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (isOpen() && !nav.contains(event.target)) setOpen(false);
+  });
+
+  // The panel only exists below 560 px; widening the window must not leave the
+  // document in the "open" state behind a desktop row of links.
+  const desktop = window.matchMedia("(min-width: 561px)");
+  const close = () => setOpen(false);
+  if (desktop.addEventListener) desktop.addEventListener("change", close);
+  else desktop.addListener(close);
+}
+
+/**
+ * Slow aurora that leans toward the pointer.
+ *
+ * Sets four CSS variables (two for the glow, two mirrored) that body::before
+ * paints as radial gradients. Everything is eased, so a fast pointer drags the
+ * light behind it instead of snapping; when the pointer is idle the target
+ * drifts on its own. Disabled for touch and reduced motion — there is no
+ * cursor to follow, and a permanently animating background is exactly what
+ * that preference asks us not to do.
+ */
+function initAmbient() {
+  const root = document.documentElement;
+  const fine = window.matchMedia("(pointer: fine)").matches;
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!fine || reduce) return;
+
+  let targetX = 0.18;
+  let targetY = 0.2;
+  let x = targetX;
+  let y = targetY;
+  let lastMove = -Infinity;
+
+  const paint = () => {
+    root.style.setProperty("--mx", `${(x * 100).toFixed(2)}%`);
+    root.style.setProperty("--my", `${(y * 100).toFixed(2)}%`);
+    root.style.setProperty("--nx", `${((1 - x) * 100).toFixed(2)}%`);
+    root.style.setProperty("--ny", `${((1 - y) * 100).toFixed(2)}%`);
+  };
+
+  window.addEventListener(
+    "pointermove",
+    (event) => {
+      lastMove = performance.now();
+      targetX = event.clientX / window.innerWidth;
+      targetY = event.clientY / window.innerHeight;
+    },
+    { passive: true },
+  );
+
+  const tick = (now) => {
+    if (!document.hidden) {
+      if (now - lastMove > 2400) {
+        targetX = 0.2 + 0.12 * Math.sin(now / 5200);
+        targetY = 0.22 + 0.1 * Math.cos(now / 6300);
+      }
+      x += (targetX - x) * 0.055;
+      y += (targetY - y) * 0.055;
+      paint();
+    }
+    window.requestAnimationFrame(tick);
+  };
+  window.requestAnimationFrame(tick);
+}
+
 function initCopy() {
   $$(".copy").forEach((button) => {
     button.addEventListener("click", async () => {
@@ -189,9 +280,15 @@ function initScene() {
 }
 
 initNav();
+initNavMenu();
 initCopy();
 initCursor();
 initStickyStages();
 initScene();
 initReveal();
+initAmbient();
 initTestSession();
+
+// Tells the head script that the module graph booted, so the no-JS safety
+// timeout leaves the reveal animations enabled.
+document.documentElement.classList.add("revealed");
