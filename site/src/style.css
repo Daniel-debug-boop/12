@@ -1360,6 +1360,33 @@ button:focus-visible, a:focus-visible {
 .nav.is-open .nav__toggle span:first-child { transform: translateY(3.25px) rotate(45deg); }
 .nav.is-open .nav__toggle span:last-child { transform: translateY(-3.25px) rotate(-45deg); }
 
+/* Without JavaScript the toggle cannot open anything: keep the links visible
+   and row-wrapped on phones instead of hiding them behind a dead button. */
+html:not(.js) .nav__toggle { display: none !important; }
+
+@media (max-width: 560px) {
+  html:not(.js) .nav {
+    height: auto;
+    padding-top: 14px;
+    padding-bottom: 14px;
+  }
+  html:not(.js) .nav__links {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+    pointer-events: auto;
+  }
+  html:not(.js) .nav__links a { width: auto; padding: 2px 0; border: 0; }
+}
+
 @media (max-width: 560px) {
   .nav__toggle { display: flex; }
 

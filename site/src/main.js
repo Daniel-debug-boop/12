@@ -73,12 +73,14 @@ function initNavMenu() {
 /**
  * Slow aurora that leans toward the pointer.
  *
- * Sets four CSS variables (two for the glow, two mirrored) that body::before
- * paints as radial gradients. Everything is eased, so a fast pointer drags the
- * light behind it instead of snapping; when the pointer is idle the target
- * drifts on its own. Disabled for touch and reduced motion — there is no
- * cursor to follow, and a permanently animating background is exactly what
- * that preference asks us not to do.
+ * Sets four CSS variables that body::before paints as radial gradients. The
+ * position is eased toward the cursor, and the animation loop is cancelled as
+ * soon as it converges — an idle page must not keep scheduling frames just to
+ * repaint a gradient that is no longer moving. A pointer move (or the tab
+ * becoming visible again) restarts it.
+ *
+ * Skipped for touch and reduced motion: there is no cursor to follow, and a
+ * permanently animating background is what that preference asks us not to do.
  */
 function initAmbient() {
   const root = document.documentElement;
@@ -86,11 +88,14 @@ function initAmbient() {
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (!fine || reduce) return;
 
-  let targetX = 0.18;
-  let targetY = 0.2;
+  const EASE = 0.08;
+  const SETTLE = 0.0004; // 0.04% of the viewport: below one device pixel
+
+  let targetX = 0.5;
+  let targetY = 0.35;
   let x = targetX;
   let y = targetY;
-  let lastMove = -Infinity;
+  let frame = 0;
 
   const paint = () => {
     root.style.setProperty("--mx", `${(x * 100).toFixed(2)}%`);
@@ -99,29 +104,37 @@ function initAmbient() {
     root.style.setProperty("--ny", `${((1 - y) * 100).toFixed(2)}%`);
   };
 
+  const step = () => {
+    frame = 0;
+    x += (targetX - x) * EASE;
+    y += (targetY - y) * EASE;
+    paint();
+    if (Math.abs(targetX - x) < SETTLE && Math.abs(targetY - y) < SETTLE) {
+      x = targetX;
+      y = targetY;
+      paint();
+      return; // settled: no frame scheduled, nothing repaints
+    }
+    frame = window.requestAnimationFrame(step);
+  };
+
+  const kick = () => {
+    if (frame || document.hidden) return;
+    frame = window.requestAnimationFrame(step);
+  };
+
   window.addEventListener(
     "pointermove",
     (event) => {
-      lastMove = performance.now();
       targetX = event.clientX / window.innerWidth;
       targetY = event.clientY / window.innerHeight;
+      kick();
     },
     { passive: true },
   );
+  document.addEventListener("visibilitychange", kick);
 
-  const tick = (now) => {
-    if (!document.hidden) {
-      if (now - lastMove > 2400) {
-        targetX = 0.2 + 0.12 * Math.sin(now / 5200);
-        targetY = 0.22 + 0.1 * Math.cos(now / 6300);
-      }
-      x += (targetX - x) * 0.055;
-      y += (targetY - y) * 0.055;
-      paint();
-    }
-    window.requestAnimationFrame(tick);
-  };
-  window.requestAnimationFrame(tick);
+  paint();
 }
 
 function initCopy() {
