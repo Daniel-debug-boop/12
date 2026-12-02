@@ -1,3 +1,4 @@
+from . import windows_io
 from .io import (
     AudioCapture,
     AudioPlayer,
@@ -38,5 +39,6 @@ __all__ = [
     "resolve_input",
     "resolve_output",
     "segment_array",
+    "windows_io",
     "write_wav",
 ]

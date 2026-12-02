@@ -291,14 +291,36 @@ def _check(label: str, ok: bool, detail: str = "", *, warn: bool = False) -> tup
 def _platform_check() -> tuple[str, str, str]:
     """Report the host OS and whether the full product works on it.
 
-    Capture and playback are cross-platform, but the virtual microphone is a
-    PulseAudio/PipeWire construct, so a non-Linux host gets a warning with the
-    pointer to the platform workaround instead of a silent `ok`.
+    Capture and playback are cross-platform. The virtual microphone is a
+    PulseAudio/PipeWire construct on Linux; on Windows 11 it is provided by
+    VB-CABLE (see docs/WINDOWS.md). A host without a supported routing path
+    gets a warning instead of a silent `ok`.
     """
     system = platform.system()
     detail = f"{system} {platform.machine()}, {os.cpu_count()} cpus"
     if system == "Linux":
         return _check("platform", True, detail)
+    if system == "Windows":
+        try:
+            from .audio import windows_io
+
+            diag = windows_io.diagnose()
+            cable = diag.get("vb_cable")
+            if cable:
+                return _check(
+                    "platform",
+                    True,
+                    f"{detail}; VB-CABLE detected ({windows_io.vb_cable_instructions()})",
+                )
+            return _check(
+                "platform",
+                False,
+                f"{detail}; capture/playback work, but VB-CABLE is not installed "
+                "(see docs/WINDOWS.md)",
+                warn=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return _check("platform", False, f"{detail}; windows audio probe failed: {exc}", warn=True)
     return _check(
         "platform",
         False,
@@ -551,10 +573,36 @@ def cmd_devices(args) -> int:
     if sinks or sources:
         print("\npulse sinks:   " + (", ".join(sinks) or "-"))
         print("pulse sources: " + (", ".join(sources) or "-"))
+    # On Windows there is no PulseAudio; report VB-CABLE status instead.
+    if sys.platform.startswith("win"):
+        try:
+            from .audio import windows_io
+
+            print("\n" + windows_io.vb_cable_instructions())
+            cable = windows_io.find_vb_cable()
+            if cable is not None:
+                print("input devices : " + ", ".join(d["name"] for d in windows_io.list_input_devices()))
+                print("output devices: " + ", ".join(d["name"] for d in windows_io.list_output_devices()))
+        except Exception as exc:  # noqa: BLE001
+            print(f"windows audio probe failed: {exc}", file=sys.stderr)
     return 0
 
 
 def cmd_route(args) -> int:
+    if sys.platform.startswith("win"):
+        # There is no PulseAudio virtual mic on Windows; routing goes through
+        # VB-CABLE. Report status instead of invoking the Linux helper.
+        try:
+            from .audio import windows_io
+
+            print(windows_io.vb_cable_instructions())
+            print("\nOn Windows, select 'CABLE Output (VB-Audio Virtual Cable)' as the")
+            print("microphone in Discord/Zoom/Teams and run `aivoice run` with")
+            print("audio.output_device set to the VB-CABLE input.")
+        except Exception as exc:  # noqa: BLE001
+            print(f"error: windows audio probe failed: {exc}", file=sys.stderr)
+            return 1
+        return 0
     script = PROJECT_ROOT / "scripts" / "virtual_mic.sh"
     if not script.exists():
         print(f"error: {script} not found", file=sys.stderr)
@@ -1174,7 +1222,32 @@ def _doctor_checks(cfg: Config) -> list[tuple[str, str, str]]:
     sinks: list[str] = []
     sources: list[str] = []
     default_sink = None
-    if shutil.which("pactl"):
+    if sys.platform.startswith("win"):
+        # Windows has no PulseAudio; report VB-CABLE status instead.
+        try:
+            from .audio import windows_io
+
+            diag = windows_io.diagnose()
+            rows.append(
+                _check(
+                    "vb-cable",
+                    diag.get("vb_cable") is not None,
+                    windows_io.vb_cable_instructions(),
+                    warn=True,
+                )
+            )
+            rows.append(
+                _check(
+                    "portaudio devices",
+                    diag.get("device_count", 0) > 0,
+                    f"{len(diag.get('input_devices', []))} input / "
+                    f"{len(diag.get('output_devices', []))} output",
+                    warn=True,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001
+            rows.append(_check("windows audio", False, str(exc), warn=True))
+    elif shutil.which("pactl"):
         try:
             info = subprocess.run(
                 ["pactl", "info"], check=False, capture_output=True, text=True, timeout=3
@@ -1259,17 +1332,18 @@ def _doctor_checks(cfg: Config) -> list[tuple[str, str, str]]:
             default_input = str(sd.query_devices(kind="input")["name"])
     except Exception as exc:  # noqa: BLE001
         rows.append(_check("portaudio devices", False, str(exc), warn=True))
-    rows.extend(
-        _routing_checks(
-            cfg,
-            sinks=sinks,
-            sources=sources,
-            input_devices=input_devices,
-            output_devices=output_devices,
-            default_sink=default_sink,
-            default_input=default_input,
+    if not sys.platform.startswith("win"):
+        rows.extend(
+            _routing_checks(
+                cfg,
+                sinks=sinks,
+                sources=sources,
+                input_devices=input_devices,
+                output_devices=output_devices,
+                default_sink=default_sink,
+                default_input=default_input,
+            )
         )
-    )
     return rows
 
 
