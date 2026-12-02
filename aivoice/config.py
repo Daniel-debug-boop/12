@@ -471,10 +471,22 @@ LOCAL_GPU_BACKENDS: frozenset[str] = frozenset({"cuda", "rocm", "vulkan", "metal
 def gpu_layers_for(backend: str) -> int:
     """llama.cpp ``n_gpu_layers`` for a backend name.
 
-    ``-1`` offloads every layer to the local GPU; ``0`` keeps the model on CPU,
-    which is what ``auto`` and ``cpu`` mean.  ``oci`` is a cloud target, so it
-    never offloads here — the remote GPU has to run the model itself.
+    ``-1`` offloads every layer to the local GPU; ``0`` keeps the model on CPU.
+    ``auto`` resolves against the host, so a machine that has a GPU actually uses
+    it: mapping ``auto`` straight to ``0`` made the shipped config run the LLM on
+    the CPU of a box with an idle T4.  ``oci`` is a cloud target, so it never
+    offloads here — the remote GPU has to run the model itself.
     """
+    if backend == "auto":
+        probed = _probe_gpu_backends()
+        backend = next(
+            (
+                name
+                for name in BACKEND_ORDER
+                if name in LOCAL_GPU_BACKENDS and probed.get(name)
+            ),
+            "cpu",
+        )
     return -1 if backend in LOCAL_GPU_BACKENDS else 0
 
 _BACKENDS: dict[str, bool] | None = None
@@ -510,7 +522,16 @@ def _pkg_config_exists(*packages: str) -> bool:
 
 
 def _cuda_available() -> bool:
-    return _pkg_config_exists("cuda") or bool(os.environ.get("CUDA_HOME"))
+    """True when this host has a working NVIDIA driver/CUDA runtime.
+
+    pkg-config ``cuda`` and ``$CUDA_HOME`` only exist in a CUDA *development*
+    install, so a stock Colab T4 reported no CUDA and the LLM kept all of its
+    layers on the CPU while the GPU idled.  The driver's ``nvidia-smi`` is the
+    authoritative signal on a runtime-only host.
+    """
+    if _pkg_config_exists("cuda") or os.environ.get("CUDA_HOME"):
+        return True
+    return shutil.which("nvidia-smi") is not None
 
 
 def _rocm_available() -> bool:

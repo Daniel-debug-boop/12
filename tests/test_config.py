@@ -266,10 +266,32 @@ def test_llm_backend_validation():
         cfg.validate()
 
 
-def test_gpu_layers_follow_backend():
+def test_gpu_layers_follow_backend(monkeypatch):
     assert config_mod.gpu_layers_for("cuda") == -1
     assert config_mod.gpu_layers_for("metal") == -1
-    # A remote GPU cannot hold this process's layers; auto/cpu stay on CPU.
+    # A remote GPU cannot hold this process's layers.
     assert config_mod.gpu_layers_for("oci") == 0
-    assert config_mod.gpu_layers_for("auto") == 0
     assert config_mod.gpu_layers_for("cpu") == 0
+    # `auto` follows the host: a box with a GPU offloads, a CPU-only box does not.
+    monkeypatch.setattr(
+        config_mod,
+        "_probe_gpu_backends",
+        lambda **_: {"cuda": True, "rocm": False, "vulkan": False, "metal": False, "oci": False},
+    )
+    assert config_mod.gpu_layers_for("auto") == -1
+    monkeypatch.setattr(
+        config_mod,
+        "_probe_gpu_backends",
+        lambda **_: dict.fromkeys(("cuda", "rocm", "vulkan", "metal", "oci"), False),
+    )
+    assert config_mod.gpu_layers_for("auto") == 0
+
+
+def test_cuda_available_accepts_a_driver_only_host(monkeypatch):
+    """A Colab T4 has nvidia-smi but no CUDA SDK: it must still count as CUDA."""
+    monkeypatch.delenv("CUDA_HOME", raising=False)
+    monkeypatch.setattr(config_mod, "_pkg_config_exists", lambda *_: False)
+    monkeypatch.setattr(
+        config_mod.shutil, "which", lambda name: "/usr/bin/nvidia-smi" if name == "nvidia-smi" else None
+    )
+    assert config_mod._cuda_available() is True

@@ -37,8 +37,10 @@ denoise:
 
 stt:
   model: models/faster-whisper-base.en  # base.en: WER 0.25 on NOIZEUS clean vs 0.50 for tiny
-  device: cpu
-  compute_type: int8
+  # auto = CUDA/float16 when ctranslate2 sees a GPU, CPU/int8 otherwise. Pinning
+  # cpu here left a T4 idle on every install that used the shipped config.
+  device: auto
+  compute_type: auto
   beam_size: 2                # 1 = greedy fastest; 2 improves noisy decoding (~1.5x)
   language: null              # null = auto (en, ur, hi all supported)
   cpu_threads: 0              # 0 = all logical cores
