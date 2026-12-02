@@ -35,6 +35,38 @@ def test_headroom_subtracts_model_footprints_and_buffer() -> None:
     assert headroom_budget(8000, 8000) == 16000 - 256
 
 
+def test_auto_backend_offloads_to_a_local_gpu(monkeypatch) -> None:
+    from aivoice.config import gpu_layers_for
+
+    monkeypatch.setattr(config_mod, "local_gpu_present", lambda: True)
+    assert gpu_layers_for("auto") == -1
+
+
+def test_auto_backend_stays_on_cpu_without_a_gpu(monkeypatch) -> None:
+    from aivoice.config import gpu_layers_for
+
+    monkeypatch.setattr(config_mod, "local_gpu_present", lambda: False)
+    assert gpu_layers_for("auto") == 0
+    assert gpu_layers_for("cpu") == 0
+    assert gpu_layers_for("oci") == 0
+
+
+def test_stt_auto_uses_cuda_when_ctranslate2_sees_a_gpu(monkeypatch) -> None:
+    from aivoice.stages import stt as stt_mod
+
+    monkeypatch.setattr(stt_mod, "_cuda_devices", lambda: 1)
+    assert stt_mod.resolve_runtime("auto", "auto") == ("cuda", "float16")
+    assert stt_mod.resolve_runtime("cpu", "int8") == ("cpu", "int8")
+    assert stt_mod.resolve_runtime("auto", "int8_float16") == ("cuda", "int8_float16")
+
+
+def test_stt_auto_falls_back_to_cpu_without_a_gpu(monkeypatch) -> None:
+    from aivoice.stages import stt as stt_mod
+
+    monkeypatch.setattr(stt_mod, "_cuda_devices", lambda: 0)
+    assert stt_mod.resolve_runtime("auto", "auto") == ("cpu", "int8")
+
+
 def test_suggest_backend_returns_cpu_without_headroom(monkeypatch) -> None:
     monkeypatch.setattr(config_mod, "_BACKENDS", {"cuda": True})
     assert suggest_llm_backend(free_vram_mb=0, free_ram_mb=10, accept_terms=True) == "cpu"

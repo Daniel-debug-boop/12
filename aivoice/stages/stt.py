@@ -69,6 +69,34 @@ def _normalize_audio(x: np.ndarray, target_rms_db: float = -20.0) -> np.ndarray:
     return y.astype(np.float32)
 
 
+def _cuda_devices() -> int:
+    """Number of CUDA devices ctranslate2 can use (0 on a CPU-only host)."""
+    try:
+        import ctranslate2
+
+        return int(ctranslate2.get_cuda_device_count())
+    except (ImportError, OSError, RuntimeError) as exc:
+        log.debug("ctranslate2 CUDA probe failed: %s", exc)
+    return 0
+
+
+def resolve_runtime(device: str, compute_type: str) -> tuple[str, str]:
+    """Resolve ``auto`` STT device/compute type against the installed GPU.
+
+    ``auto`` picks CUDA + float16 when ctranslate2 sees a GPU and CPU + int8
+    otherwise, so a machine with a T4 actually decodes on it instead of idling
+    the GPU behind ``device: cpu``.  An explicit device or compute type always
+    wins, so ``device=cpu`` still forces the CPU.
+    """
+    dev = (device or "auto").strip().lower()
+    comp = (compute_type or "auto").strip().lower()
+    if dev == "auto":
+        dev = "cuda" if _cuda_devices() > 0 else "cpu"
+    if comp == "auto":
+        comp = "float16" if dev == "cuda" else "int8"
+    return dev, comp
+
+
 class Transcriber:
     def __init__(self, cfg: SttConfig, *, glossary_prompt: str | None = None) -> None:
         self.cfg = cfg
@@ -120,15 +148,16 @@ class Transcriber:
             raise StageError("faster-whisper is not installed", hint="pip install -r requirements.txt") from exc
         model_path = self._resolve_model()
         threads = self.cfg.cpu_threads or max(1, (os.cpu_count() or 4))
+        device, compute_type = resolve_runtime(self.cfg.device, self.cfg.compute_type)
         t0 = time.perf_counter()
         self._model = WhisperModel(
             model_path,
-            device=self.cfg.device,
-            compute_type=self.cfg.compute_type,
+            device=device,
+            compute_type=compute_type,
             cpu_threads=threads,
             num_workers=1,
         )
-        log.info("STT loaded: %s (%s/%s, %d threads) in %.0f ms", Path(model_path).name, self.cfg.device, self.cfg.compute_type, threads, (time.perf_counter() - t0) * 1000)
+        log.info("STT loaded: %s (%s/%s, %d threads) in %.0f ms", Path(model_path).name, device, compute_type, threads, (time.perf_counter() - t0) * 1000)
 
     def warmup(self) -> None:
         self.load()

@@ -123,8 +123,11 @@ class SttConfig:
     # (tiny) to 0.25, at roughly 2x the compute. Tiny stays available via
     # --set stt.model=models/faster-whisper-tiny for low-power boxes.
     model: str = "models/faster-whisper-base.en"
-    device: str = "cpu"
-    compute_type: str = "int8"
+    # ``auto`` uses CUDA + float16 when ctranslate2 sees a GPU and CPU + int8
+    # otherwise. A hard-coded ``cpu`` left a T4 idle through STT, the largest
+    # stage of a turn; pass device=cpu explicitly to force the CPU.
+    device: str = "auto"
+    compute_type: str = "auto"
     # beam 1 is the fast default for Tier 1/2 (CPU) laptops; raise to 2-5 for
     # noisy audio if latency budget allows.
     beam_size: int = 1
@@ -498,11 +501,32 @@ LOCAL_GPU_BACKENDS: frozenset[str] = frozenset({"cuda", "rocm", "vulkan", "metal
 def gpu_layers_for(backend: str) -> int:
     """llama.cpp ``n_gpu_layers`` for a backend name.
 
-    ``-1`` offloads every layer to the local GPU; ``0`` keeps the model on CPU,
-    which is what ``auto`` and ``cpu`` mean.  ``oci`` is a cloud target, so it
-    never offloads here — the remote GPU has to run the model itself.
+    ``-1`` offloads every layer to the local GPU; ``0`` keeps the model on CPU.
+    ``auto`` resolves against the host, so a machine with a GPU actually uses it:
+    mapping ``auto`` straight to ``0`` left the default config running the LLM on
+    the CPU of a machine that had a T4 idle.  ``oci`` is a cloud target, so it
+    never offloads here - the remote GPU has to run the model itself.
     """
+    if backend == "auto":
+        backend = "cuda" if local_gpu_present() else "cpu"
     return -1 if backend in LOCAL_GPU_BACKENDS else 0
+
+
+def local_gpu_present() -> bool:
+    """True when this host has a local GPU available for offloading.
+
+    torch's CUDA runtime is authoritative when torch is installed (it is what
+    executes the model), and the driver's ``nvidia-smi`` covers hosts that run
+    llama.cpp from a wheel without torch.
+    """
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            return True
+    except (ImportError, OSError, RuntimeError) as exc:
+        log.debug("torch CUDA probe failed: %s", exc)
+    return shutil.which("nvidia-smi") is not None
 
 _BACKENDS: dict[str, bool] | None = None
 _BACKENDS_LOCK = threading.Lock()
