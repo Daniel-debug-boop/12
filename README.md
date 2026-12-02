@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/hero.svg" alt="Animated isometric AIVoice pipeline: microphone, denoise, Whisper STT, Gemma 3 rewrite and Piper TTS feeding a virtual microphone" width="100%" />
+  <img src="docs/assets/hero.svg" alt="Animated isometric AIVoice pipeline: microphone, denoise, Whisper STT, Qwen2.5 rewrite and Piper TTS feeding a virtual microphone" width="100%" />
 </p>
 
 <h1 align="center">AIVoice</h1>
@@ -255,7 +255,7 @@ bash dist/aivoice-bundle/install-offline.sh /opt/aivoice
 |---|---|---|
 | **Passthrough** | Denoise only | Lowest overhead; no transcription/correction/TTS. |
 | **Fast call** | Piper, LLM disabled | Lowest-latency live chat and gaming. |
-| **Accurate rewrite** | Piper + Gemma | Grammar correction; waits for complete rewrite. Higher latency. |
+| **Accurate rewrite** | Piper + Qwen2.5 | Grammar correction; waits for complete rewrite. Higher latency. |
 | **Speaker timbre preset** | Optional OpenVoice V2 worker | Selected clauses on 4+ CPUs; not real-time cloning. |
 
 Use `--profile fast_call` for responsive, `--profile accurate_rewrite` when
@@ -313,7 +313,7 @@ call. See [`docs/SIMULATED_MIC.md`](docs/SIMULATED_MIC.md).
 Operational notes:
 
 - `aivoice run` and `aivoice inbound` take an exclusive lock on the data root.
-- `aivoice download` needs `--accept-model-terms` before fetching Gemma weights.
+- `aivoice download` fetches the Qwen2.5-1.5B weights (ungated; no separate terms acceptance required).
 - Set `runtime.metrics_http=127.0.0.1:9109` for Prometheus metrics (loopback only).
 - Verify a release artifact with `sha256sum -c SHA256SUMS`.
 
@@ -470,7 +470,7 @@ docker run --rm -v aivoice-data:/data aivoice once /data/in.wav -o /data/out.wav
 ./scripts/install_system.sh && .venv/bin/aivoice run --profile fast_call
 ```
 
-`llama-cpp-python` (Gemma 3 grammar stage) is optional and not built by default.
+`llama-cpp-python` (Qwen2.5 grammar stage) is optional and not built by default.
 Kokoro is also optional: `pip install -e '.[kokoro]'`, then
 `aivoice download --only kokoro`, then `--set tts.backend=kokoro`. Piper never
 falls back to Kokoro implicitly.
@@ -502,8 +502,8 @@ falls back to Kokoro implicitly.
 ## ⚖️ License
 
 Source is MIT: see [`LICENSE`](LICENSE). A *build* is more than the source — if
-you ship `piper-tts` (GPL-3.0-or-later) and the Gemma 3 weights (Gemma Terms of
-Use), those carry their own obligations. Read [`NOTICE`](NOTICE),
+you ship `piper-tts` (GPL-3.0-or-later) and the Qwen2.5 weights (Apache-2.0),
+those carry their own obligations. Read [`NOTICE`](NOTICE),
 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) and
 [`docs/LEGAL.md`](docs/LEGAL.md) before distributing a product.
 

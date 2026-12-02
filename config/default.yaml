@@ -56,12 +56,11 @@ stt:
 
 llm:
   enabled: true
-  # Matches the artifact `aivoice download` fetches for this tier: the Gemma
-  # weights need a Hugging Face token, the Qwen ones do not, and a default that
-  # no download provides leaves the rewrite stage dead on a fresh install.
+  # Matches the artifact `aivoice download` fetches for this tier: Qwen2.5-1.5B
+  # (Apache-2.0, ungated), so a fresh install gets a working rewrite stage.
   model_path: models/qwen2.5-1.5b-instruct-q4_k_m.gguf
   n_ctx: 512                  # tight context: enough for prompt + 32-token reply
-  n_batch: 64
+  n_batch: 256
   n_threads: 2                # 2 cores: more threads only slows Gemma down
   max_tokens: 32
   temperature: 0.0

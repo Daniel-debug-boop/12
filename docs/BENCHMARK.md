@@ -18,9 +18,9 @@ Model configuration during the run:
 |-------|------------------|
 | Denoise | built-in spectral gate |
 | STT | faster-whisper tiny, int8, beam 1, 2 threads |
-| LLM | Qwen2.5-1.5B Instruct Q4_K_M, `n_ctx=512`, `n_batch=64`, `n_threads=2`, `max_tokens=32` |
+| LLM | Qwen2.5-1.5B Instruct Q4_K_M, `n_ctx=512`, `n_batch=64` (this run; default is now 256), `n_threads=2`, `max_tokens=32` |
 | TTS | Piper `en_US-lessac-medium` (default) |
-| VAD | Silero v5 int8, `min_silence_ms=350` |
+| VAD | Silero v5 int8, `min_silence_ms=350` (this run; default is now 250) |
 
 Input audio for the run: 8.45 s (two synthesized sentences), 16 kHz.
 
@@ -280,6 +280,49 @@ runs the script against the downloaded Piper voice, so a TTS regression fails
 the nightly run instead of waiting for a manual benchmark; `workflow_dispatch`
 exposes `max_tts_rtf` and `max_tts_first_clause_ms` to relax the gate when a
 runner is slower than the target machine.
+
+## VAD endpointing validation (this pass)
+
+Measured on this workspace (4 vCPU, no GPU) with `faster-whisper base.en` INT8,
+Piper `en_US-joe-medium`, Silero VAD int8, `--no-llm`, one utterance per run,
+`pad-s 0.6-0.8`. WER is against the NOIZEUS reference transcript. "Clipped"
+means the STT transcript was missing a trailing word relative to the longer
+thresholds; "false endpoints" means the utterance split into more than one turn.
+
+| Clip | min_silence_ms | utterances | WER | e2e first audio p95 |
+|------|---------------:|-----------:|----:|--------------------:|
+| clean sp01 (3.4 s) | 220 | 1 | 0.250 | 1322 ms |
+| clean sp01 (3.4 s) | 250 | 1 | 0.250 | 1402 ms |
+| clean sp01 (3.4 s) | 300 | 1 | 0.250 | 2025 ms |
+| clean sp01 (3.4 s) | 350 | 1 | 0.250 | 1739 ms |
+| babble 5 dB sp07 | 220 | 1 | 0.286 | 1808 ms |
+| babble 5 dB sp07 | 250 | 1 | 0.286 | 1945 ms |
+| babble 5 dB sp07 | 300 | 1 | 0.286 | 1650 ms |
+| babble 5 dB sp07 | 350 | 1 | 0.286 | 2514 ms |
+| long_turn (16.2 s) | 220 | 1 | n/a | 1166 ms |
+| long_turn (16.2 s) | 250 | 1 | n/a | 1096 ms |
+| long_turn (16.2 s) | 300 | 1 | n/a | 1517 ms |
+| long_turn (16.2 s) | 350 | 1 | n/a | 1675 ms |
+
+Findings:
+
+- WER was identical (0.250 clean, 0.286 babble) at every threshold on the tested
+  clips; no trailing word was clipped at 220 ms versus 350 ms.
+- No false endpoints (utterance count stayed 1) on clean, babble and the 16 s
+  pause-heavy clip at any threshold.
+- Endpoint latency was lowest at 220-250 ms and highest/most variable at 350 ms
+  on these runs; 220 ms was marginally fastest but is within run-to-run noise.
+
+Limitations (do not over-generalise):
+
+- Only two short NOIZEUS clips plus one long turn were run; accented English,
+  Urdu, trailing-consonant-heavy phrases and very slow speakers were **not**
+  covered by this dataset, so the 250 ms default is validated only on the clips
+  above. 350 ms remains available as the accuracy-focused option
+  (`--set vad.min_silence_ms=350`).
+- The STT model and audio were fixed (base.en INT8); a different STT backend or
+  VAD threshold (0.5) may change the trade-off.
+- Numbers are **measured** on one 4-vCPU host, not estimates.
 
 ## Deliberate non-changes
 

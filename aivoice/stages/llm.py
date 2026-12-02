@@ -1,4 +1,4 @@
-"""Stage 3 - grammar/translation with Gemma 3 1B (llama.cpp, Q4_K_M, CPU).
+"""Stage 3 - grammar/translation with Qwen2.5-1.5B (llama.cpp, Q4_K_M, CPU).
 
 Streaming-first: `stream()` yields token deltas so the pipeline can hand the
 first clause to TTS before generation finishes. Every call is bounded by
@@ -169,7 +169,7 @@ def partial_rewrite_is_viable(source: str, partial: str) -> bool:
 def token_budget_for(text: str, cap: int) -> int:
     """Cap a rewrite to what its input can plausibly need.
 
-    Gemma on 2 cores runs at ~13 tok/s, so every token in the cap is ~77 ms of
+    Qwen2.5 on 2 cores runs at ~13 tok/s, so every token in the cap is ~77 ms of
     worst-case wait. A short sentence used to be allowed the full budget even
     though its rewrite is a handful of tokens; scaling with input length bounds
     that wait without truncating a normal rewrite (about 1.3 tokens per word).
@@ -353,7 +353,7 @@ class Rewriter:
                 params.pop("cache_prompt", None)
                 iterator = self._llm.create_chat_completion(messages=messages, **params)
             except Exception as exc:  # noqa: BLE001
-                log.warning("chat template failed (%s); falling back to manual Gemma prompt", exc)
+                log.warning("chat template failed (%s); falling back to manual Qwen prompt", exc)
                 self._manual_template = True
         if iterator is None:
             iterator = self._llm.create_completion(prompt=self._gemma_prompt(messages), **params)

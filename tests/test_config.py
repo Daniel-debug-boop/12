@@ -287,6 +287,38 @@ def test_gpu_layers_follow_backend(monkeypatch):
     assert config_mod.gpu_layers_for("auto") == 0
 
 
+def test_effective_defaults_match_dataclass_defaults():
+    """The shipped YAML and the dataclass defaults must agree."""
+    assert load_config() == Config()
+
+
+def test_seeded_defaults_match_dataclass_defaults(tmp_path: Path, monkeypatch):
+    """A fresh install (seeded starter) must match the dataclass defaults."""
+    monkeypatch.setattr(config_mod, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(config_mod, "DEFAULT_CONFIG_PATH", tmp_path / "config" / "default.yaml")
+    assert load_config() == Config()
+
+
+def test_partial_config_inherits_dataclass_defaults(tmp_path: Path):
+    """A partial config keeps dataclass defaults for every missing key."""
+    p = tmp_path / "partial.yaml"
+    p.write_text("tts:\n  voice: am_michael\n", encoding="utf-8")
+    cfg = load_config(p)
+    base = Config()
+    base.tts.voice = "am_michael"
+    assert cfg == base
+
+
+def test_legacy_unversioned_config_inherits_dataclass_defaults(tmp_path: Path):
+    """A migrated/unversioned config still resolves to the current defaults."""
+    p = tmp_path / "legacy.yaml"
+    p.write_text("tts:\n  voice: am_michael\n", encoding="utf-8")
+    cfg = load_config(p)
+    base = Config()
+    base.tts.voice = "am_michael"
+    assert cfg == base
+
+
 def test_cuda_available_accepts_a_driver_only_host(monkeypatch):
     """A Colab T4 has nvidia-smi but no CUDA SDK: it must still count as CUDA."""
     monkeypatch.delenv("CUDA_HOME", raising=False)

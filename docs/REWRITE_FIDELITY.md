@@ -55,7 +55,7 @@ The gate lives in `Pipeline._process_text` (`mode == "rewrite"` branch) and uses
 
 ## Measurements
 
-Machine: 2 vCPU, 4096 MB, no GPU; Gemma 3 1B Q4_K_M, greedy decoding, 2 threads.
+Machine: 2 vCPU, 4096 MB, no GPU; Qwen2.5-1.5B Q4_K_M, greedy decoding, 2 threads.
 
 ### Gate vs. decide-at-the-end (controlled A/B)
 

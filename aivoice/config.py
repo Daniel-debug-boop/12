@@ -100,7 +100,7 @@ class VadConfig:
     # 250 ms is the validated fast setting: same WER on NOIZEUS clean, sp07 and
     # 10 dB street clips. The tail is cut 100 ms after the last speech sample,
     # so 150 ms of trim clipped a trailing fricative ("actress") and is not safe.
-    min_silence_ms: int = 220
+    min_silence_ms: int = 250
     pre_roll_ms: int = 300
     max_utterance_s: float = 20.0
     model_path: str = "models/silero_vad_int8.onnx"
@@ -113,7 +113,7 @@ class DenoiseConfig:
     highpass_hz: float = 80.0
     agc: bool = True
     target_rms_db: float = -20.0
-    max_gain_db: float = 18.0
+    max_gain_db: float = 24.0
     deepfilter_cmd: str = "deepFilter"
 
 
@@ -127,9 +127,8 @@ class SttConfig:
     # GPU box decodes on the GPU without the caller having to know it has one.
     device: str = "auto"
     compute_type: str = "auto"
-    # beam 1 is the fast default for Tier 1/2 (CPU) laptops; raise to 2-5 for
-    # noisy audio if latency budget allows.
-    beam_size: int = 1
+    # beam 2 costs ~1.5x beam 1 and materially improves noisy decoding.
+    beam_size: int = 2
     language: str | None = None  # None => auto-detect (en/ur/hi all supported)
     cpu_threads: int = 0  # 0 => auto
     condition_on_previous_text: bool = False
@@ -166,7 +165,7 @@ class LlmConfig:
     # target for the doctor row — llama.cpp cannot use a remote GPU, so an
     # OCI selection keeps inference on CPU unless a remote endpoint is set.
     backend: str = "auto"
-    # Tuned for a 2-core CPU: a tight context and token cap stop Gemma 1B Q4
+    # Tuned for a 2-core CPU: a tight context and token cap stop Qwen2.5 Q4
     # from swinging up to 6 s per turn, and 2 threads avoids oversubscription.
     n_ctx: int = 512
     # Prompt prefill is processed in batches of this size. 256 is measurably
@@ -174,7 +173,7 @@ class LlmConfig:
     # reference box) and costs nothing in quality: it only changes how the
     # unchanged prompt is fed to the model.
     n_batch: int = 256
-    n_threads: int = 0  # 0 => physical cores (auto)
+    n_threads: int = 2  # 0 => physical cores (auto)
     max_tokens: int = 32
     # Reuse the KV cache for the unchanged system prompt between turns. The
     # prompt is ~130 tokens and prefill is the largest fixed cost per turn on
@@ -217,7 +216,7 @@ class LlmConfig:
 @dataclass
 class TtsConfig:
     enabled: bool = True
-    backend: str = "kokoro"  # kokoro | piper | espeak | command | none | chatterbox
+    backend: str = "piper"  # piper | kokoro | espeak | command | none | chatterbox
     # Piper is ~10x faster than Kokoro on CPU (RTF ~0.1 vs ~1.0), which is what
     # keeps synthesis off the critical path on a 2-core box. Kokoro stays
     # available as a fallback when the Piper voice is not downloaded.
@@ -239,7 +238,7 @@ class TtsConfig:
     speed: float = 1.0
     sample_rate: int = 24000
     max_chars: int = 240  # Kokoro quality degrades on very long inputs
-    first_chunk_min_chars: int = 10  # start speaking as early as possible (5-word first clause)
+    first_chunk_min_chars: int = 12  # speak the first clause early
     # `command` backend: any zero-shot cloner (OpenVoice V2, Chatterbox, F5-TTS)
     # can be plugged in without bloating the core install. Tokens are formatted
     # with {text} {out} {ref} {cache} {lang} {voice}.
