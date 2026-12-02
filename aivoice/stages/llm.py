@@ -393,9 +393,15 @@ class Rewriter:
         mode: str = "rewrite",
         target_language: str | None = None,
         should_stop: Callable[[], bool] | None = None,
+        cache: bool = True,
     ) -> str:
+        """Rewrite `text`.
+
+        `cache=False` bypasses the repeat cache in both directions, which is how
+        the benchmark avoids timing its own cache hits instead of the model.
+        """
         key = (text, mode, target_language)
-        if should_stop is None and key in self._cache:
+        if cache and should_stop is None and key in self._cache:
             return self._cache[key]
         t0 = time.perf_counter()
         raw = "".join(self.stream(text, mode=mode, target_language=target_language, should_stop=should_stop))
@@ -403,7 +409,7 @@ class Rewriter:
         if mode == "rewrite" and out and not rewrite_preserves_content(text, out):
             log.warning("rejecting LLM rewrite with insufficient source-word retention")
             out = text
-        if should_stop is None:
+        if cache and should_stop is None:
             if key not in self._cache:
                 self._cache_order.append(key)
             self._cache[key] = out

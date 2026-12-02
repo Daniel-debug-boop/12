@@ -1410,7 +1410,11 @@ def cmd_bench(args) -> int:
     )
     if rewriter is not None:
         results["llm"] = benchmark(
-            lambda: rewriter.rewrite("i has went to the market yesterday and the price is 4500 rupees"),
+            # cache=False: the same sentence every iteration would otherwise be
+            # a cache hit, reporting ~0 ms for the most expensive stage.
+            lambda: rewriter.rewrite(
+                "i has went to the market yesterday and the price is 4500 rupees", cache=False
+            ),
             warmup=1, repeat=max(2, min(3, args.repeat)),
         )
     # Pure-CPU micro benchmarks.

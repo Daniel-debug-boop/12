@@ -4,6 +4,28 @@ from aivoice.config import LlmConfig
 from aivoice.stages.llm import Rewriter, rewrite_preserves_content
 
 
+def test_rewrite_cache_bypass_always_reaches_the_model(monkeypatch):
+    calls: list[str] = []
+
+    def fake_stream(text, *, mode="rewrite", target_language=None, should_stop=None):
+        calls.append(text)
+        return iter(["The market price was 4500 rupees yesterday."])
+
+    rewriter = Rewriter(LlmConfig())
+    monkeypatch.setattr(rewriter, "stream", fake_stream)
+    text = "i has went to the market yesterday and the price is 4500 rupees"
+
+    rewriter.rewrite(text, cache=False)
+    rewriter.rewrite(text, cache=False)
+
+    # The benchmark repeats one sentence, so a cached run would measure nothing.
+    assert calls == [text, text]
+
+    rewriter.rewrite(text)
+    rewriter.rewrite(text)
+    assert calls == [text, text, text]
+
+
 def test_rewrite_prompt_preserves_punctuation_cues():
     system = Rewriter(LlmConfig())._messages("Wait... really?!", "rewrite", None)[0]["content"]
 
