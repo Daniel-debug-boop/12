@@ -282,7 +282,7 @@ aivoice doctor                         # env / model / audio health
 aivoice profile --watch                # auto-detect active app & profile
 aivoice packs install pack.zip
 aivoice packs use ur-en
-aivoice download                       # fetch models (incl. default base.en STT)
+aivoice download                       # fetch models (incl. base.en + multilingual base STT)
 aivoice config                         # print effective config
 aivoice setup                          # first-run wizard
 aivoice consent grant --reference ref.wav --backend expressive-worker:openvoice-runner --yes
@@ -481,7 +481,7 @@ falls back to Kokoro implicitly.
 
 | Component | Choice | Size | Rationale |
 |---|---|---|---|
-| STT | faster-whisper base.en INT8 (default) | 142 MB | WER 0.25 on clean audio; beam 2; supports en/ur/hi. |
+| STT | faster-whisper base.en INT8 (default, English) + base multilingual | 142 MB + 142 MB | base.en is English-only and more accurate on noisy English; multilingual base ships by default and is selected automatically for non-English or auto-detected language. |
 | LLM | Qwen2.5-1.5B Instruct Q4_K_M | 1.1 GB | 1.5B params fits CPU; instruction-tuned for grammar/translation. |
 | TTS | Piper medium ONNX (default) | 63 MB | RTF ~0.1 on CPU; synthesis no longer bottlenecks a turn. |
 | TTS (optional) | Kokoro-82M fp32 ONNX | 354 MB | Alternative voices; opt in; fp32 is 2× faster than int8 without VNNI. |

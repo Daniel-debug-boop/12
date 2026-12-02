@@ -49,7 +49,7 @@
 
 ## Conclusions
 
-- The **default STT upgrade to base.en** materially improves clean‑audio accuracy (WER 0.25 vs 0.5).
+- The **default STT upgrade to base.en** materially improves clean‑audio accuracy (WER 0.25 vs 0.5). Multilingual `base` now also ships by default for auto-detected/non-English speech.
 - **Noisy audio (0–10 dB SNR) remains a hard failure** for both tiny and base.en on CPU. This is an inherent limitation of the benchmark, not a regression from the new code.
 - The **adaptive denoiser** prevents quality loss on moderate‑SNR clips and only activates when truly needed (SNR < 8 dB). It also avoids the over‑aggressive spectral subtraction that previously destroyed consonant energy.
 - **STT robustness features** — normalization, temperature fallback, configurable thresholds — give callers knobs to tune for their specific noise regime.

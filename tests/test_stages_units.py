@@ -58,3 +58,60 @@ def test_rewriter_reports_a_missing_model_first() -> None:
 def test_rewriter_model_path_is_absolute_for_relative_config() -> None:
     rw = Rewriter(LlmConfig(model_path="models/x.gguf"))
     assert rw.model_path.is_absolute()
+
+
+def test_download_includes_both_english_and_multilingual_base():
+    from aivoice import download as dl
+
+    artifacts = dl.ARTIFACTS
+    stt = [a for a in artifacts if a.group == "stt"]
+    paths = {a.dest for a in stt}
+    assert "faster-whisper-base.en/model.bin" in paths
+    assert "faster-whisper-base/model.bin" in paths
+
+
+def test_resolve_model_uses_multilingual_when_installed(tmp_path, monkeypatch):
+    root = tmp_path / "proj"
+    (root / "models" / "faster-whisper-base").mkdir(parents=True)
+    (root / "models" / "faster-whisper-base" / "model.bin").write_bytes(b"x")
+    monkeypatch.chdir(root)
+    import aivoice.stages.stt as stt_mod
+    monkeypatch.setattr(stt_mod, "PROJECT_ROOT", root)
+    from aivoice.config import SttConfig
+    from aivoice.stages.stt import Transcriber
+
+    tr = Transcriber(SttConfig(model="models/faster-whisper-base.en", language=None))
+    assert tr._resolve_model() == str(root / "models" / "faster-whisper-base")
+
+
+def test_resolve_model_english_explicit_keeps_base_en(tmp_path, monkeypatch):
+    root = tmp_path / "proj"
+    (root / "models" / "faster-whisper-base.en").mkdir(parents=True)
+    (root / "models" / "faster-whisper-base.en" / "model.bin").write_bytes(b"x")
+    monkeypatch.chdir(root)
+    import aivoice.stages.stt as stt_mod
+    monkeypatch.setattr(stt_mod, "PROJECT_ROOT", root)
+    from aivoice.config import SttConfig
+    from aivoice.stages.stt import Transcriber
+
+    tr = Transcriber(SttConfig(model="models/faster-whisper-base.en", language="en"))
+    assert tr._resolve_model() == str(root / "models" / "faster-whisper-base.en")
+
+
+def test_resolve_model_non_english_warns_when_multilingual_missing(tmp_path, monkeypatch, caplog):
+    import logging
+    root = tmp_path / "proj"
+    (root / "models" / "faster-whisper-base.en").mkdir(parents=True)
+    (root / "models" / "faster-whisper-base.en" / "model.bin").write_bytes(b"x")
+    monkeypatch.chdir(root)
+    import aivoice.stages.stt as stt_mod
+    monkeypatch.setattr(stt_mod, "PROJECT_ROOT", root)
+    from aivoice.config import SttConfig
+    from aivoice.stages.stt import Transcriber
+
+    tr = Transcriber(SttConfig(model="models/faster-whisper-base.en", language="es"))
+    with caplog.at_level(logging.WARNING):
+        result = tr._resolve_model()
+    assert "multilingual model" in caplog.text
+    assert "aivoice download" in caplog.text
+    assert result == str(root / "models" / "faster-whisper-base.en")

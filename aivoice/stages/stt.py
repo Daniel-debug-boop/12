@@ -159,6 +159,14 @@ class Transcriber:
             want = non_english or (auto and alt_path.exists())
             if want:
                 if alt_path.exists() or alt in _KNOWN_MODELS:
+                    if non_english and not alt_path.exists():
+                        log.warning(
+                            "STT model %s is English-only but language=%r requested; "
+                            "multilingual model %s is not installed. Run "
+                            "`aivoice download` (multilingual base ships by default) "
+                            "or set stt.model manually.",
+                            self.cfg.model, lang, alt,
+                        )
                     if non_english:
                         log.info("STT: non-English language %r requested; using multilingual model %s", lang, alt)
                     model = alt
