@@ -28,10 +28,10 @@ from typing import Any
 
 import numpy as np
 
+from .adaptive import apply_overrides, decide_adaptive, restore_overrides
 from .audio.io import AudioCapture, open_player, read_wav, resolve_input, write_wav
 from .audio.vad import SpeechSegment, build_segmenter
-from .adaptive import decide_adaptive
-from .autoprofile import ProfileWatcher, set_dotted
+from .autoprofile import ProfileWatcher
 from .config import Config
 from .cue import Cue
 from .errors import AIVoiceError, ModelMissingError, StageError
@@ -123,6 +123,8 @@ class Pipeline:
         self._llm_done = threading.Event()
         self._first_audio_at: dict[int, float] = {}
         self._stt_done_at: dict[int, float] = {}
+        # Per-turn adaptive tuning: turn id -> (applied overrides, pre-override values)
+        self._adaptive_turns: dict[int, tuple[dict[str, Any], dict[str, Any]]] = {}
         self._segmenter: Any = None
         self._fatal: str | None = None
         self.cue = Cue(cfg.runtime.status_cue, notify=cfg.runtime.notify)
@@ -494,13 +496,18 @@ class Pipeline:
             if self._is_stale(job.generation):
                 continue
             try:
-                self._process_text(job)
-            except AIVoiceError as exc:
-                log.error("LLM stage failed: %s", exc)
-                self._emit(job, job.text, source="fallback")
-            except Exception:
-                log.exception("unexpected LLM failure")
-                self._emit(job, job.text, source="fallback")
+                try:
+                    self._process_text(job)
+                except AIVoiceError as exc:
+                    log.error("LLM stage failed: %s", exc)
+                    self._emit(job, job.text, source="fallback")
+                except Exception:
+                    log.exception("unexpected LLM failure")
+                    self._emit(job, job.text, source="fallback")
+            finally:
+                # A tuned turn applies only to its own utterance; reset the
+                # overrides so they never leak into later turns.
+                self._end_adaptive_turn(job.id)
         self._tts_q.put(_END)
         self._llm_done.set()
 
@@ -751,6 +758,10 @@ class Pipeline:
         headroom drives whether a rewrite may run at all.  Applied through the
         same dotted-key space the latency profiles use, so a tuned turn just
         applies and the rest of the pipeline keeps its shape.
+
+        The overrides are scoped to this turn: the pre-override values are
+        remembered and restored by `_end_adaptive_turn` once the turn's text has
+        been handled, so tuning never leaks into later turns.
         """
         if not self.cfg.adaptive.enabled:
             return
@@ -762,22 +773,32 @@ class Pipeline:
             llm_enabled=self.cfg.llm.enabled,
             noise_snr_db=self.cfg.adaptive.noise_snr_db,
             denoise_strength_max=self.cfg.adaptive.denoise_strength_max,
+            tts_backend=self.cfg.tts.backend,
             llm_accepts_terms=self._llm_terms_accepted,
         )
-        applied: dict = {}
-        for dotted, value in overrides.items():
-            set_dotted(self.cfg, dotted, value)
-            applied[dotted] = value
+        prev = apply_overrides(self.cfg, overrides)
+        self._adaptive_turns[uid] = (dict(overrides), prev)
+        if overrides:
+            log.info("[%d] adaptive overrides -> %s", uid, overrides)
+
+    def _end_adaptive_turn(self, uid: int) -> None:
+        """Restore the pre-turn config once a tuned turn has been handled."""
+        state = self._adaptive_turns.pop(uid, None)
+        if not state:
+            return
+        applied, prev = state
+        restore_overrides(self.cfg, prev)
         if applied:
-            log.info("[%d] adaptive overrides -> %s", uid, applied)
+            log.info("[%d] adaptive overrides reset -> %s", uid, applied)
 
     @property
     def _llm_terms_accepted(self) -> bool:
+        """True unless the LLM group is gated and its terms are unaccepted."""
         try:
-            from .download import terms_accepted
+            from .download import TERMS_GROUPS, terms_accepted
 
-            return bool(terms_accepted())
-        except Exception:  # noqa: BLE001 - a licence probe must never kill the turn
+            return "llm" not in TERMS_GROUPS or bool(terms_accepted())
+        except (ImportError, AttributeError):
             return False
 
     # ------------------------------------------------------------------ #

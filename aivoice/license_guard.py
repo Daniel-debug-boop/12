@@ -16,12 +16,14 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import platform
 import time
 import uuid
 from pathlib import Path
-from typing import Tuple
+
+log = logging.getLogger(__name__)
 
 TRIAL_DAYS = 3
 TRIAL_SECONDS = TRIAL_DAYS * 86400
@@ -64,8 +66,8 @@ def hardware_id() -> str:
             for line in out.splitlines():
                 if "IOPlatformUUID" in line:
                     return line.split("=")[-1].strip().strip('"')
-        except Exception:
-            pass
+        except (OSError, IndexError, subprocess.SubprocessError) as exc:
+            log.debug("macOS hardware id probe failed: %s", exc)
     # Windows: registry
     if platform.system() == "Windows":
         try:
@@ -78,8 +80,8 @@ def hardware_id() -> str:
             for line in out.splitlines():
                 if "MachineGuid" in line:
                     return line.split()[-1].strip()
-        except Exception:
-            pass
+        except (OSError, IndexError, subprocess.SubprocessError) as exc:
+            log.debug("windows hardware id probe failed: %s", exc)
     # Fallback: node (MAC-based) — not ideal but stable-ish
     node = str(uuid.getnode())
     if node and node not in ("", "000000000000000"):
@@ -88,7 +90,8 @@ def hardware_id() -> str:
         import socket
 
         return socket.gethostname()
-    except Exception:
+    except OSError as exc:
+        log.debug("hostname probe failed: %s", exc)
         return "unknown"
 
 
@@ -104,7 +107,7 @@ def _now() -> int:
     return int(time.time())
 
 
-def trial_status(root=None) -> Tuple[bool, int]:
+def trial_status(root=None) -> tuple[bool, int]:
     """Return (still_in_trial, seconds_remaining)."""
     path = _trial_path(root)
     if not path.exists():
@@ -134,12 +137,12 @@ def _verify_signature(payload: dict, signature: str) -> bool:
     return hmac.compare_digest(expected, signature)
 
 
-def activate(key: str, root=None) -> Tuple[bool, str]:
+def activate(key: str, root=None) -> tuple[bool, str]:
     """Validate and store a license key. Returns (ok, message)."""
     try:
         raw = base64.urlsafe_b64decode(key.strip().encode("ascii") + b"==")
         obj = json.loads(raw.decode("utf-8"))
-    except Exception:
+    except ValueError:
         return False, "malformed license key"
     payload = obj.get("payload")
     signature = obj.get("sig")
@@ -164,23 +167,21 @@ def is_licensed(root=None) -> bool:
     except (OSError, json.JSONDecodeError):
         return False
     payload = data.get("payload", {})
-    # Re-verify stored key
+    # Re-verify stored key; a corrupted file must not raise out of a probe.
     try:
-        raw = base64.urlsafe_b64decode(data["key"].strip().encode("ascii") + b"==")
+        raw = base64.urlsafe_b64decode(str(data.get("key", "")).strip().encode("ascii") + b"==")
         obj = json.loads(raw.decode("utf-8"))
-    except Exception:
+    except ValueError:
         return False
     if not _verify_signature(obj.get("payload", {}), obj.get("sig", "")):
         return False
     if obj.get("payload", {}).get("hardware_id") != hardware_id():
         return False
     expires = int(payload.get("expires", 0))
-    if expires and expires < _now():
-        return False
-    return True
+    return not (expires and expires < _now())
 
 
-def check_access(root=None) -> Tuple[bool, str]:
+def check_access(root=None) -> tuple[bool, str]:
     """Return (allowed, reason). allowed=True means the app may run."""
     if is_licensed(root):
         return True, "licensed"
@@ -200,5 +201,12 @@ def generate_key(hardware_id_value: str, expires: int = 0) -> str:
     return base64.urlsafe_b64encode(json.dumps(obj).encode("utf-8")).decode("ascii").rstrip("=")
 
 
-__all__ = ["hardware_id", "trial_status", "activate", "is_licensed",
-           "check_access", "generate_key", "TRIAL_DAYS"]
+__all__ = [
+    "TRIAL_DAYS",
+    "activate",
+    "check_access",
+    "generate_key",
+    "hardware_id",
+    "is_licensed",
+    "trial_status",
+]

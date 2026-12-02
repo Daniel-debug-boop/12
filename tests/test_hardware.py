@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from aivoice import hardware
 from aivoice import config as config_mod
+from aivoice import hardware
 from aivoice.config import Config, headroom_budget, suggest_llm_backend
 
 

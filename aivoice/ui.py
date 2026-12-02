@@ -12,11 +12,16 @@ Run with:  python -m aivoice.ui  (or `aivoice ui`).
 from __future__ import annotations
 
 import json
+import logging
 import random
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
+
+from aivoice.errors import AIVoiceError
+
+log = logging.getLogger(__name__)
 
 PORT = 8731
 
@@ -60,9 +65,10 @@ def _detect_hardware():
             sel = [a for a in download.ARTIFACTS
                    if a.tiers is None or info.tier in a.tiers]
             STATE["pack_size"] = sum(a.size for a in sel)
-        except Exception:
+        except (ImportError, AttributeError, TypeError) as exc:
+            log.debug("model pack sizing failed: %s", exc)
             STATE["pack_size"] = 0
-    except Exception as exc:
+    except (ImportError, OSError, AttributeError, ValueError) as exc:
         STATE["hw_info"] = f"detection failed: {exc}"
         STATE["tier"] = "entry_cpu"
 
@@ -96,7 +102,8 @@ def _download_worker(tier):
         STATE["ready"] = True
         STATE["progress"]["done"] = True
         STATE["progress"]["file"] = "Ready!"
-    except Exception as exc:
+    except (AIVoiceError, OSError, ValueError) as exc:
+        log.warning("model download failed: %s", exc)
         STATE["progress"]["error"] = str(exc)
     finally:
         STATE["downloading"] = False
@@ -294,7 +301,7 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(length) if length else b""
         try:
             data = json.loads(body) if body else {}
-        except Exception:
+        except ValueError:
             data = {}
         if p == "/api/download":
             tier = data.get("tier", STATE["tier"])
@@ -330,8 +337,8 @@ def main() -> None:
         import webbrowser
 
         webbrowser.open(f"http://127.0.0.1:{PORT}")
-    except Exception:
-        pass
+    except (ImportError, OSError) as exc:
+        log.debug("could not open a browser: %s", exc)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

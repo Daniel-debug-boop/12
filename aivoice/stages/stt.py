@@ -224,15 +224,15 @@ class Transcriber:
                 if rescue_tr is not None:
                     try:
                         rescue_tr._model = None
-                    except Exception:  # noqa: BLE001
-                        pass
+                    except (AttributeError, RuntimeError) as exc:
+                        log.debug("rescue model release skipped: %s", exc)
                     del rescue_tr
                 try:
                     import gc
 
                     gc.collect()
-                except Exception:  # noqa: BLE001
-                    pass
+                except (ImportError, OSError) as exc:
+                    log.debug("gc release skipped: %s", exc)
         return first
 
     def transcribe_file(self, path: str | Path, sample_rate: int = 16000, *,

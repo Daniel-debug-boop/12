@@ -7,10 +7,13 @@ with ``--tier`` on the CLI.
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import subprocess
 from dataclasses import dataclass
+
+log = logging.getLogger(__name__)
 
 TIER_ORDER = {"entry_cpu": 0, "mid_tier": 1, "gpu_ultra": 2}
 
@@ -48,11 +51,11 @@ def _nvidia_smi() -> tuple[str | None, float]:
 
 def _ram_gb() -> float:
     try:
-        import psutil  # type: ignore
+        import psutil
 
         return psutil.virtual_memory().total / (1024 ** 3)
-    except Exception:  # noqa: BLE001
-        pass
+    except (ImportError, OSError, AttributeError) as exc:
+        log.debug("psutil RAM probe failed: %s", exc)
     try:
         with open("/proc/meminfo", encoding="ascii", errors="replace") as fh:
             for line in fh:
@@ -86,11 +89,11 @@ def detect_hardware() -> HardwareInfo:
 def physical_cores() -> int:
     """Best-effort physical (non-SMT) core count."""
     try:
-        import psutil  # type: ignore
+        import psutil
 
         return max(1, psutil.cpu_count(logical=False) or psutil.cpu_count() or 1)
-    except Exception:  # noqa: BLE001
-        pass
+    except (ImportError, OSError, AttributeError) as exc:
+        log.debug("psutil core probe failed: %s", exc)
     # Linux: count unique core ids
     try:
         cores = set()
@@ -113,4 +116,4 @@ def tier_at_least(tier: str, minimum: str) -> bool:
     return TIER_ORDER.get(tier, 0) >= TIER_ORDER.get(minimum, 0)
 
 
-__all__ = ["HardwareInfo", "TIER_ORDER", "detect_hardware", "tier_at_least"]
+__all__ = ["TIER_ORDER", "HardwareInfo", "detect_hardware", "tier_at_least"]

@@ -57,6 +57,10 @@ PROFILES: dict[str, dict] = {
         "vad.min_silence_ms": 360,
         "llm.enabled": True,
     },
+    "teams": {
+        "vad.min_silence_ms": 360,
+        "llm.enabled": True,
+    },
     "meet": {
         "vad.min_silence_ms": 340,
         "llm.enabled": True,
@@ -159,6 +163,8 @@ def classify(window: ActiveWindow | None) -> str:
         return "discord"
     if "zoom" in text:
         return "zoom"
+    if any(app in text for app in ("teams", "slack", "webex", "skype")):
+        return "teams"
     if "meet.google" in text or ("google meet" in text) or ("meet" in text and "chrome" in text):
         return "meet"
     if any(word in text for word in _GAME_WORDS):

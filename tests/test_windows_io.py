@@ -1,6 +1,5 @@
 import pytest
 
-from aivoice import audio
 from aivoice.audio import windows_io as wio
 
 
