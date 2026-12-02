@@ -561,7 +561,16 @@ def _pkg_config_exists(*packages: str) -> bool:
 
 
 def _cuda_available() -> bool:
-    return _pkg_config_exists("cuda") or bool(os.environ.get("CUDA_HOME"))
+    """True when this host has an NVIDIA driver/CUDA runtime installed.
+
+    pkg-config ``cuda`` and ``$CUDA_HOME`` only exist in a CUDA *development*
+    install; a stock Colab T4 runtime has neither, so the old probe reported
+    "no CUDA" on a machine with a working T4 and the LLM was kept on the CPU.
+    The driver's ``nvidia-smi`` is the authoritative signal there.
+    """
+    if _pkg_config_exists("cuda") or os.environ.get("CUDA_HOME"):
+        return True
+    return shutil.which("nvidia-smi") is not None
 
 
 def _rocm_available() -> bool:

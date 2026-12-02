@@ -37,8 +37,8 @@ denoise:
 
 stt:
   model: models/faster-whisper-base.en  # base.en: WER 0.25 on NOIZEUS clean vs 0.50 for tiny
-  device: cpu
-  compute_type: int8
+  device: auto                # auto = cuda when ctranslate2 sees a GPU, else cpu
+  compute_type: auto           # auto = float16 on cuda, int8 on cpu
   beam_size: 2                # 1 = greedy fastest; 2 improves noisy decoding (~1.5x)
   language: null              # null = auto (en, ur, hi all supported)
   cpu_threads: 0              # 0 = all logical cores
@@ -54,6 +54,7 @@ stt:
 
 llm:
   enabled: true
+  backend: auto                # auto = cuda when a local GPU is present, else cpu
   model_path: models/google_gemma-3-1b-it-Q4_K_M.gguf
   n_ctx: 512                  # tight context: enough for prompt + 32-token reply
   n_batch: 64

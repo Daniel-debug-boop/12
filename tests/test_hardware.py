@@ -35,6 +35,36 @@ def test_headroom_subtracts_model_footprints_and_buffer() -> None:
     assert headroom_budget(8000, 8000) == 16000 - 256
 
 
+def test_cuda_probe_accepts_an_nvidia_driver(monkeypatch) -> None:
+    monkeypatch.setattr(config_mod, "_pkg_config_exists", lambda *args: False)
+    monkeypatch.delenv("CUDA_HOME", raising=False)
+    monkeypatch.setattr(
+        config_mod.shutil,
+        "which",
+        lambda name: "/usr/bin/nvidia-smi" if name == "nvidia-smi" else None,
+    )
+    assert config_mod._cuda_available() is True
+
+
+def test_cuda_probe_rejects_a_host_without_cuda(monkeypatch) -> None:
+    monkeypatch.setattr(config_mod, "_pkg_config_exists", lambda *args: False)
+    monkeypatch.delenv("CUDA_HOME", raising=False)
+    monkeypatch.setattr(config_mod.shutil, "which", lambda name: None)
+    assert config_mod._cuda_available() is False
+
+
+def test_default_yaml_enables_gpu_auto_detection() -> None:
+    import yaml
+
+    from aivoice.config import PROJECT_ROOT, SttConfig
+
+    raw = yaml.safe_load((PROJECT_ROOT / "config" / "default.yaml").read_text(encoding="utf-8"))
+    assert raw["stt"]["device"] == "auto"
+    assert raw["stt"]["compute_type"] == "auto"
+    assert SttConfig().device == "auto"
+    assert SttConfig().compute_type == "auto"
+
+
 def test_auto_backend_offloads_to_a_local_gpu(monkeypatch) -> None:
     from aivoice.config import gpu_layers_for
 
