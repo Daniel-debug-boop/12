@@ -26,7 +26,7 @@
 # 1.5B weights (Apache-2.0). Distributing the image therefore carries the
 # obligations in NOTICE and docs/LEGAL.md. The image ships both files.
 # ---------------------------------------------------------------------------
-FROM ubuntu:24.04
+FROM ubuntu:25.10
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG WITH_MODELS=1
