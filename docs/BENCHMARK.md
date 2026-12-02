@@ -303,6 +303,14 @@ thresholds; "false endpoints" means the utterance split into more than one turn.
 | car 0 dB sp01 | 250 | 1 | 1.000 | 1902 ms |
 | car 0 dB sp01 | 300 | 1 | 1.000 | 1902 ms |
 | car 0 dB sp01 | 350 | 1 | 1.000 | 1902 ms |
+| short reply (Piper) | 220 | 1 | n/a | 879 ms |
+| short reply (Piper) | 250 | 1 | n/a | 923 ms |
+| short reply (Piper) | 300 | 1 | n/a | 1064 ms |
+| short reply (Piper) | 350 | 1 | n/a | 1172 ms |
+| slow speech (0.7x) | 220 | 2 | n/a | 2876 ms |
+| slow speech (0.7x) | 250 | 2 | n/a | 2683 ms |
+| slow speech (0.7x) | 300 | 2 | n/a | 1331 ms |
+| slow speech (0.7x) | 350 | 2 | n/a | 1514 ms |
 | long_turn (16.2 s) | 220 | 1 | n/a | 1166 ms |
 | long_turn (16.2 s) | 250 | 1 | n/a | 1096 ms |
 | long_turn (16.2 s) | 300 | 1 | n/a | 1517 ms |
@@ -323,9 +331,13 @@ Limitations (do not over-generalise):
   were run. car 0 dB and street 10 dB failed WER at every threshold because the
   STT model cannot decode those noise levels (a STT robustness issue, not VAD);
   VAD itself did not split or clip on any threshold for those clips.
-- Accented English, Urdu, trailing-consonant-heavy phrases, very slow speakers
-  and short replies were **not** covered by the available corpus, so the 250 ms
-  default is validated only on the clips above. 350 ms remains available as the
+- Slow speech (0.7x time-stretch of clean sp01) split into 2 utterances at every
+  threshold, indicating the stretched pauses exceed the endpointing window; this
+  is an artificial stretch, but it shows slow speakers may need a longer
+  `min_silence_ms` (350 ms) or PTT.
+- Accented English and Urdu could not be sourced in this environment (no TTS
+  voice or corpus available), so they remain unvalidated; the 250 ms default is
+  validated only on the clips above. 350 ms remains available as the
   accuracy-focused option (`--set vad.min_silence_ms=350`).
 - The STT model and audio were fixed (base.en INT8); a different STT backend or
   VAD threshold (0.5) may change the trade-off.
