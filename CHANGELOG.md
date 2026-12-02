@@ -4,10 +4,25 @@ All notable changes are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.4.0] - 2026-12-02
 
 ### Added
 
+- **GPU-aware defaults**: `llm.backend: auto` resolves to the first local GPU
+  (`n_gpu_layers = -1`) instead of always `0`, `stt.device` / `compute_type`
+  default to `auto` (ctranslate2 -> `cuda/float16`), and `_cuda_available()`
+  accepts `nvidia-smi`, so a driver-only host such as a Colab T4 counts as CUDA.
+- **CPU fallback for a broken CUDA runtime**: the STT stage rebuilds on CPU/INT8
+  once when the CUDA runtime cannot load - at model build or at the first decode
+  - and only when the message names CUDA *and* a load failure, so genuine decode
+  errors still surface instead of being retried on the CPU.
+- **CUDA library discovery**: `aivoice/gpu_libs.py` finds torch's bundled
+  `nvidia/*/lib` directories (plus `$CUDA_HOME` and `/usr/local/cuda`) and
+  preloads the runtime with `RTLD_GLOBAL`; the STT and LLM stages both use it, so
+  a venv install works on a GPU box without `LD_LIBRARY_PATH`.
+- **Measured T4 numbers**: `docs/benchmarks/t4-2026-12-02.json` and the GPU
+  section of `docs/BENCHMARK.md` record STT p50 98 ms at 96x real time (TTS is
+  the p95 bottleneck), together with the `selftest`/`once` pipeline output.
 - **Published llama-cpp-python wheels**: `.github/workflows/llm-wheel.yml` builds
   the engine once on `ubuntu-22.04` (CPU and CUDA) and attaches it to the
   `llm-wheel-v1` release with a `<sha256>  <file>` index. This is the only way to
@@ -23,6 +38,15 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- **Default LLM weight that no download provided**: the shipped config named the
+  gated Gemma GGUF while `aivoice download` fetches Qwen, so a fresh GPU box
+  failed with `LLM not found`. The config, the docs and the troubleshooting
+  snippet now all name `qwen2.5-1.5b-instruct-q4_k_m.gguf`.
+- **Prebuilt wheel selection**: the CUDA-wheel matcher required an exact
+  `-cp3XX-` tag and rejected the ABI-agnostic `py3-none-manylinux` wheels the
+  index publishes (sending GPU hosts into a 5-20 minute compile), and it pinned
+  the newest listed file even when its asset 404s. It now accepts those wheels
+  and tries candidates newest-first.
 - **Published-wheel path before the release exists**: the installer treats a
   missing `llm-wheel-v1` release as a normal state (cached probe, clear note,
   no compile by default) instead of a failure, and `--no-compile` exits non-zero

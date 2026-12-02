@@ -2,7 +2,7 @@
 
 > **Template, not legal advice.** Replace `[BRACKETED]` values and have counsel
 > review it before publishing. The technical statements below are true of
-> AIVoice 1.3.0 as shipped; keep them true or update this file.
+> AIVoice 1.4.0 as shipped; keep them true or update this file.
 
 **Last updated:** [DATE]
 **Controller:** [COMPANY LEGAL NAME], [ADDRESS], [CONTACT EMAIL]

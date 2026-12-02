@@ -386,7 +386,7 @@ If that doesn't help, check the version:
 
 ```bash
 aivoice --version
-# should say aivoice 1.3.0
+# should say aivoice 1.4.0
 ```
 
 If it says "no such command", the entry point may be mis-configured in

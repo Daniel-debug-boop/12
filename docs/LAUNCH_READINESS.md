@@ -1,6 +1,6 @@
 # Launch readiness: what is shipped and what only the owner can unblock
 
-Status of `main` for the `1.3.0` release. This page was rewritten after the
+Status of `main` for the `1.4.0` release. This page was rewritten after the
 hardening pass: everything that could be decided and implemented in the codebase
 is **shipped and verified in-tree**; the remaining items are decisions,
 credentials or hardware that no code change can supply.
@@ -120,14 +120,14 @@ the code now reports which one is installed, but only the owner can choose:
 
 Until this is chosen, a *proprietary* binary or image cannot be sold.
 
-### 2. Cut the `v1.3.0` tag — one command
+### 2. Cut the `v1.4.0` tag — one command
 
 Nothing is distributed until an annotated tag is pushed: it is the only trigger
 for the release workflow, which checks `GITHUB_REF_NAME` against
-`v$(pyproject version)` = `v1.3.0`.
+`v$(pyproject version)` = `v1.4.0`.
 
 ```bash
-git tag -a v1.3.0 -m "AIVoice 1.3.0" && git push origin v1.3.0
+git tag -a v1.4.0 -m "AIVoice 1.4.0" && git push origin v1.4.0
 ```
 
 Tagging and publishing are owner-authorized actions; the agent does not create
