@@ -113,10 +113,12 @@ runtime still cannot load, the STT stage logs a warning and rebuilds on CPU/INT8
 for that turn instead of failing it, so a GPU box degrades to CPU rather than
 dropping the call.
 
-## CPU: 4 vCPU (h2.nexus free VM, Debian 11) - measured
+## CPU: 4 vCPU - measured
 
-`aivoice bench --repeat 5` on the same 9.66 s clip, Python 3.12.16, CPU only
-(`stt.device: auto` -> `cpu/int8`), from commit `b0a09ad`:
+CPU only (`stt.device: auto` -> `cpu/int8`), **LLM on**: llama.cpp 0.3.38 built
+from source on the same box, `qwen2.5-1.5b-instruct-q4_k_m.gguf`.
+
+h2.nexus free VM (Debian 11, Python 3.12.16, commit `b0a09ad`), without the LLM:
 
 | Stage | n | p50 | p95 | max |
 |-------|---|-----|-----|-----|
@@ -125,6 +127,23 @@ dropping the call.
 | TTS (one clause) | 5 | 157 ms | 162 ms | 163 ms |
 | Fast-skip guard | 2000 | 0.0 ms | 0.0 ms | - |
 | Clause chunker | 500 | 0.0 ms | 0.0 ms | - |
+
+Workspace box (4 vCPU, Python 3.12.16, commit `33bd4b1`), with the LLM:
+
+| Stage | n | p50 | p95 | max |
+|-------|---|-----|-----|-----|
+| Denoise | 3 | 0.8 ms | 0.8 ms | 0.8 ms |
+| STT (9.39 s audio) | 3 | 924 ms | 974 ms | 979 ms |
+| TTS (one clause) | 3 | 168 ms | 175 ms | 175 ms |
+| **LLM (full rewrite)** | 3 | **1231 ms** | **1696 ms** | **1748 ms** |
+| Fast-skip guard | 2000 | 0.0 ms | 0.0 ms | - |
+| Clause chunker | 500 | 0.0 ms | 0.0 ms | - |
+
+The LLM row is the p95 bottleneck on CPU: a full rewrite costs about as much
+as recognition and synthesis together. Bump the tier if you need it faster; 0.5B
+is much cheaper but rewords less. Before 1.4.0 `bench` reported **0.0 ms** for
+the LLM, because `rewrite()` cached by sentence and every timed iteration was a
+cache hit; the row now bypasses the cache.
 
 - STT: 11.6x real time on four shared vCPUs versus 98x on the T4 - the GPU
   speeds recognition up **8.4x**. Whisper is the stage that needs the GPU.

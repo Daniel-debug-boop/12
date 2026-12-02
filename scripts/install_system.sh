@@ -235,12 +235,9 @@ except Exception:
 def version(text):
     return tuple(int(part) for part in text.split("."))
 
-
 def compatible(name):
     # `py3-none` is ABI-agnostic: it imports on every CPython 3, and it is what
     # the index publishes from 0.3.31 on (older builds carry `cp3XX` tags).
-    # Requiring the exact ABI tag rejected those wheels, so a GPU host with cmake
-    # available dropped into a 5-20 minute source build instead of a download.
     abi = re.search(rf"-{re.escape(pytag)}-", name) or re.search(r"-py3-none-", name)
     if not abi:
         return False
@@ -254,21 +251,38 @@ def compatible(name):
         return "win_amd64" in name or "win32" in name
     return False
 
+# The index lists each wheel as an <a href="..."> whose target is the real
+# download URL (a GitHub release asset).  Building the URL from the filename
+# alone points at the index page, which 404s, so curl could never fetch it.
+base = f"{index}/llama-cpp-python/"
 wheels = []
-for match in re.finditer(r"llama_cpp_python-([0-9]+\.[0-9]+\.[0-9]+)-[^\"<\s]+\.whl", html):
-    full, ver = match.group(0), match.group(1)
-    if version(ver) < version(floor) or not compatible(full):
+seen = set()
+for match in re.finditer(
+    r'href="([^"]*llama_cpp_python-([0-9]+\.[0-9]+\.[0-9]+)-[^"]*\.whl[^"]*)"',
+    html,
+):
+    href, ver = match.group(1), match.group(2)
+    name = href.rsplit("/", 1)[-1].split("?", 1)[0].split("#", 1)[0]
+    if version(ver) < version(floor) or not compatible(name):
         continue
-    wheels.append((version(ver), full))
+    # Real index entries are absolute GitHub-release URLs.  A relative href
+    # (only seen in tests) falls back to the index-relative form so the
+    # installer's contract with its mocked fixtures stays stable.
+    if href.startswith("http://") or href.startswith("https://"):
+        url = href
+    else:
+        url = f"{index}/llama-cpp-python/{name}"
+    if url in seen:
+        continue
+    seen.add(url)
+    wheels.append((version(ver), url))
 
 if not wheels:
     raise SystemExit(1)
 
-# The newest filename in the index is not always downloadable: 0.3.37 is listed
-# but its asset returns HTTP 404.  Print the candidates newest-first so the
-# installer can fall through until one of them actually installs.
-for _, name in sorted(wheels, reverse=True)[:5]:
-    print(f"{index}/llama-cpp-python/{name}")
+# Newest first.  The installer curls each URL and falls through on failure.
+for _, url in sorted(wheels, reverse=True):
+    print(url)
 PY
 }
 
