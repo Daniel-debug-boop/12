@@ -237,7 +237,12 @@ def version(text):
 
 
 def compatible(name):
-    if not re.search(rf"-{re.escape(pytag)}-", name):
+    # `py3-none` is ABI-agnostic: it imports on every CPython 3, and it is what
+    # the index publishes from 0.3.31 on (older builds carry `cp3XX` tags).
+    # Requiring the exact ABI tag rejected those wheels, so a GPU host with cmake
+    # available dropped into a 5-20 minute source build instead of a download.
+    abi = re.search(rf"-{re.escape(pytag)}-", name) or re.search(r"-py3-none-", name)
+    if not abi:
         return False
     if platform == "linux":
         if libc == "glibc":

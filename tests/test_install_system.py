@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -85,6 +86,61 @@ def test_prepack_dry_run_plans_a_bundle(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert "prepacking a portable bundle" in result.stdout
     assert not bundle.exists()
+
+
+def _prebuilt_filter_source() -> str:
+    """The Python that runs inside ``find_prebuilt_wheel``, extracted verbatim."""
+    text = SCRIPT.read_text(encoding="utf-8")
+    body = text[text.index("find_prebuilt_wheel() {") :]
+    start = body.index("<<'PY'\n") + len("<<'PY'\n")
+    return body[start : body.index("\nPY\n", start)]
+
+
+def _run_prebuilt_filter(tmp_path: Path, html: str) -> tuple[bool, str]:
+    """Run the extracted filter against ``html``; True when it printed a wheel."""
+    impl = tmp_path / "filter.py"
+    impl.write_text(_prebuilt_filter_source(), encoding="utf-8")
+    wrapper = tmp_path / "probe.py"
+    wrapper.write_text(
+        "import runpy, sys, urllib.request\n"
+        "class _Response:\n"
+        "    def read(self):\n"
+        f"        return {html!r}.encode()\n"
+        "urllib.request.urlopen = lambda *a, **k: _Response()\n"
+        'sys.argv = ["probe", "https://index/whl/cu121", "cp312", "linux", "glibc", "0.3.19"]\n'
+        f"runpy.run_path({str(impl)!r}, run_name='probe')\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [sys.executable, str(wrapper)], capture_output=True, text=True, check=False
+    )
+    return result.returncode == 0, result.stdout.strip()
+
+
+def test_prebuilt_filter_accepts_abi_agnostic_cuda_wheels(tmp_path: Path) -> None:
+    """`py3-none-manylinux` wheels must be accepted, or glibc hosts compile.
+
+    The cu121 index ships `py3-none-manylinux_2_35_x86_64` wheels from 0.3.31
+    on.  Demanding an exact `-cp312-` tag rejected every one of them, so
+    `--with-llm` fell through to a 5-20 minute source build.
+    """
+    html = (
+        '<a href="whl/cu121/llama-cpp-python/llama_cpp_python-0.3.35-'
+        'py3-none-manylinux_2_35_x86_64.whl">x</a>'
+    )
+    ok, out = _run_prebuilt_filter(tmp_path, html)
+    assert ok, "the published CUDA wheel was rejected"
+    assert out.endswith("llama_cpp_python-0.3.35-py3-none-manylinux_2_35_x86_64.whl")
+
+
+def test_prebuilt_filter_still_rejects_musl_for_glibc(tmp_path: Path) -> None:
+    """A `linux_x86_64` (musl) wheel must stay rejected on a glibc host."""
+    html = (
+        '<a href="whl/cu121/llama-cpp-python/llama_cpp_python-0.3.35-'
+        'py3-none-linux_x86_64.whl">x</a>'
+    )
+    ok, out = _run_prebuilt_filter(tmp_path, html)
+    assert not ok and out == ""
 
 
 def test_llm_wheel_resolution_is_libc_aware() -> None:
