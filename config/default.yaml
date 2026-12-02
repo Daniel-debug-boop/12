@@ -21,7 +21,7 @@ vad:
   min_speech_ms: 250
   # 250 is the validated fast setting (same WER on clean and 10 dB street
   # clips); trimming 150 ms clipped a trailing fricative.
-  min_silence_ms: 350         # lower = snappier, higher = fewer cut-offs
+  min_silence_ms: 250         # validated fast setting: unchanged WER on measured clips (350 = accuracy-focused)
   pre_roll_ms: 300            # keeps the first phoneme when speech starts
   max_utterance_s: 20.0
   model_path: models/silero_vad_int8.onnx

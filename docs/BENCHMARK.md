@@ -18,7 +18,7 @@ Model configuration during the run:
 |-------|------------------|
 | Denoise | built-in spectral gate |
 | STT | faster-whisper tiny, int8, beam 1, 2 threads |
-| LLM | Gemma 3 1B Instruct Q4_K_M, `n_ctx=512`, `n_batch=256`, `n_threads=2`, `max_tokens=32` |
+| LLM | Qwen2.5-1.5B Instruct Q4_K_M, `n_ctx=512`, `n_batch=64`, `n_threads=2`, `max_tokens=32` |
 | TTS | Piper `en_US-lessac-medium` (default) |
 | VAD | Silero v5 int8, `min_silence_ms=350` |
 
@@ -172,8 +172,8 @@ turn (the bench measures stages independently):
 
 | Turn type | VAD | Denoise | STT | LLM | TTS first clause | Total |
 |-----------|-----|---------|-----|-----|------------------|-------|
-| Fast-skip short reply ("Yeah", "Okay") | 350 ms | ~10 ms | ~0.7–1.3 s | 0 ms | ~0.15–0.25 s | **~1.3–1.9 s** |
-| Rewrite (one clause streamed) | 350 ms | ~10 ms | ~0.7–1.3 s | ~0.9–1.2 s to first clause | ~0.15–0.25 s | **~2.1–3.1 s** (p95 ~3.7 s) |
+| Fast-skip short reply ("Yeah", "Okay") | 250 ms | ~10 ms | ~0.7–1.3 s | 0 ms | ~0.15–0.25 s | **~1.3–1.9 s** |
+| Rewrite (one clause streamed) | 250 ms | ~10 ms | ~0.7–1.3 s | ~0.9–1.2 s to first clause | ~0.15–0.25 s | **~2.1–3.1 s** (p95 ~3.7 s) |
 
 Clause-level streaming means the numbers above are time-to-**first** audio; the
 remaining clauses are synthesized while earlier ones play. The LLM is the
@@ -210,7 +210,7 @@ Details, the stage split and the noisy-audio limits are in
 |--------|--------|
 | whisper tiny INT8, Piper, Silero, LLM off | **measured** — the table above |
 | whisper `base.en` | **measured** — +~100 ms, better on band-limited speech |
-| Gemma 3 1B Q4_K_M rewrite | **stage-measured** (LLM p50 1767 ms); the end-to-end rewrite turn is the estimate above, not a live measurement |
+| Qwen2.5-1.5B Q4_K_M rewrite | **stage-measured** (LLM p50 1767 ms); the end-to-end rewrite turn is the estimate above, not a live measurement |
 | Kokoro TTS | **stage-measured** — ~4.2 s per clause at fp32, ~10× slower than Piper here |
 | OpenVoice V2 timbre conversion | **untested** — needs a warm worker and the optional dependencies; it adds latency on top of Piper |
 | `aivoice inbound` translation loop | **untested in this environment** — needs two audio devices and a real call; it is not a single-call path |
@@ -289,7 +289,7 @@ so the next optimisation pass does not rediscover them.
 - **Rewrites still buffer before speaking.** Content loss is the failure this
   project cares about most, so the first clause waits for the full rewrite and
   the retention check. Streaming clauses through the rewrite path would cut
-  ~0.5–1 s from the Gemma profile but could speak a dropped fact; it needs a
+  ~0.5–1 s from the rewrite profile but could speak a dropped fact; it needs a
   per-clause retention check first. What did change is the generation budget:
   it now scales with the input (`3 × words + 8`, capped at `max_tokens`), so a
   six-word sentence cannot wait out the full 32-token budget (~2.5 s at

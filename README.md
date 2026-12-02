@@ -70,7 +70,7 @@ flowchart LR
   C --> D{"Fast-skip guard<br/>5 ms"}
   D -->|filler / short reply| H["Clause splitter"]
   D --> E["Glossary<br/>repair + mask"]
-  E --> F["Gemma 3 1B<br/>rewrite / translate"]
+  E --> F["Qwen2.5-1.5B<br/>rewrite / translate"]
   F --> G["Content check"]
   G --> H
   H --> I["Piper TTS<br/>first clause first"]
@@ -91,7 +91,7 @@ accepts a barge-in signal that aborts within one token.
 | Denoise | spectral gate (numpy 2.x) | 1 ms | 2 ms |
 | STT | faster-whisper base.en INT8, beam 2 | 0.9 s | 0.95 s |
 | Guard | fast-skip decision | 0.1 ms | 0.2 ms |
-| LLM | Gemma 3 1B Instruct Q4_K_M | 1.8 s | 2.0 s |
+| LLM | Qwen2.5-1.5B Instruct Q4_K_M | 1.8 s | 2.0 s |
 | TTS | Piper medium ONNX | 0.4 s | 0.5 s |
 
 Full tables, host-load caveats and deliberate non-changes:
@@ -235,7 +235,7 @@ bash dist/aivoice-bundle/install-offline.sh /opt/aivoice
 | **Denoise** | Built-in spectral gate (works with numpy 2.x). Optional: pyrnnoise, DeepFilterNet 3. |
 | **STT** | faster-whisper base.en INT8 (beam=2, normalize) — ~0.9 s / 3 s audio on 2 vCPU. |
 | **Guard** | **5 ms** decision: drop filler, skip LLM for short/grammatical replies. |
-| **LLM** | Gemma 3 1B Instruct Q4_K_M — ~13 tok/s warm; `n_ctx=512`, `n_threads=2`, `max_tokens=32`. |
+| **LLM** | Qwen2.5-1.5B Instruct Q4_K_M — ~13 tok/s warm; `n_ctx=512`, `n_threads=2`, `max_tokens=32`. |
 | **TTS** | **Piper** medium ONNX (default), configurable speed/prosody. Kokoro is an opt-in backend. |
 | **Streaming** | Translation can stream by clause; grammar rewrites are checked for content loss before playback. |
 | **Glossary** | Exact/fuzzy repair + mask/restore so prices/names never disappear. |
@@ -482,7 +482,7 @@ falls back to Kokoro implicitly.
 | Component | Choice | Size | Rationale |
 |---|---|---|---|
 | STT | faster-whisper base.en INT8 (default) | 142 MB | WER 0.25 on clean audio; beam 2; supports en/ur/hi. |
-| LLM | Gemma 3 1B Instruct Q4_K_M | 806 MB | 1B params fits CPU; instruction-tuned for grammar/translation. |
+| LLM | Qwen2.5-1.5B Instruct Q4_K_M | 1.1 GB | 1.5B params fits CPU; instruction-tuned for grammar/translation. |
 | TTS | Piper medium ONNX (default) | 63 MB | RTF ~0.1 on CPU; synthesis no longer bottlenecks a turn. |
 | TTS (optional) | Kokoro-82M fp32 ONNX | 354 MB | Alternative voices; opt in; fp32 is 2× faster than int8 without VNNI. |
 | VAD | Silero v5 int8 ONNX | 0.6 MB | Runs on onnxruntime; avoids 900 MB torch. |

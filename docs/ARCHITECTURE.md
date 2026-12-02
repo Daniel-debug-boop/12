@@ -33,7 +33,7 @@ finishes.
 │ LLM THREAD                                                                │
 │   guard.decide()  ── 5 ms budget ──▶ DROP | SKIP_LLM | REWRITE            │
 │   if REWRITE:                                                             │
-│     glossary.protect()  →  Gemma 3 1B streaming  →  content check         │
+│     glossary.protect()  →  Qwen2.5-1.5B streaming  →  content check         │
 │     rewrite: wait for full output; reject low source-word retention       │
 │     masks: validate/restore protected terms before emitting               │
 │   if TRANSLATE: stream complete clauses to TTS                             │
