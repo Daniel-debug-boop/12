@@ -123,8 +123,10 @@ class SttConfig:
     # (tiny) to 0.25, at roughly 2x the compute. Tiny stays available via
     # --set stt.model=models/faster-whisper-tiny for low-power boxes.
     model: str = "models/faster-whisper-base.en"
-    device: str = "cpu"
-    compute_type: str = "int8"
+    # auto = cuda/float16 when ctranslate2 sees a GPU, cpu/int8 otherwise, so a
+    # GPU box decodes on the GPU without the caller having to know it has one.
+    device: str = "auto"
+    compute_type: str = "auto"
     # beam 1 is the fast default for Tier 1/2 (CPU) laptops; raise to 2-5 for
     # noisy audio if latency budget allows.
     beam_size: int = 1
