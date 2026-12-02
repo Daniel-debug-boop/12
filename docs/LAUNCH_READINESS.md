@@ -25,10 +25,10 @@ support cost.
   side. Covered by `tests/test_licensing.py` and the installer tests.
 - **The legal choice itself is still the owner's** — see
   [Remaining: owner decisions](#remaining-owner-decisions) item 1.
-- **Gemma weights are gated on their own terms.** `aivoice download` refuses the
-  `llm` group until the Gemma Terms are accepted and records the acceptance in
-  `licenses/model-terms.json`; `` is the non-interactive
-  path. Covered by `tests/test_download_terms.py`.
+- **Model weights are ungated (post-migration).** `aivoice download` fetches
+  Qwen 2.5 1.5B (Apache-2.0) without a terms prompt; `licenses/model-terms.json`
+  and `--accept-model-terms` were removed. (Historical Gemma terms gate kept in
+  `legal/` and `NOTICE` for redistribution of old weights.)
 
 ### Trustworthy artifacts (was: ranked item 4)
 

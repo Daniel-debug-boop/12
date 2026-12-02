@@ -63,7 +63,7 @@ aivoice run --profile fast_call
 aivoice run --mode passthrough
 ```
 
-Accurate rewrites need Gemma's model and `llama-cpp-python`; opt into the
+Accurate rewrites need the Qwen LLM model and `llama-cpp-python`; opt into the
 potentially 5–20 minute CPU source build explicitly:
 
 ```bash
@@ -241,7 +241,7 @@ python -m aivoice download
 
 ---
 
-## 6. Gemma Q4_K_M takes > 10 s per turn
+## 6. LLM Q4_K_M takes > 10 s per turn
 
 This is **normal on 2 vCPU** without AVX-512. The model runs at roughly 13
 tokens/sec when warm. Cold starts are slower because the first few tokens pay
@@ -334,7 +334,7 @@ aivoice doctor               # verify nothing is broken
 
 The project requires `>=3.10,<3.14`. On 3.14:
 
-* `llama-cpp-python` prebuilt wheels stop at v0.3.19 (too old for Gemma 3).
+* `llama-cpp-python` prebuilt wheels stop at v0.3.19 (too old for Qwen 2.5).
 * Kokoro is optional; if selected, `kokoro-onnx>=0.4.9` requires `numpy>=2.0.2`,
   within this project's `numpy>=2.0,<3` range.
 
@@ -469,23 +469,14 @@ aivoice upgrade             # rewrite in place, keeping comments, write <file>.b
 The migrated file is parsed and validated before it replaces the original, so a
 failed migration leaves your config untouched.
 
-## 16. Model downloads refuse to start: "Gemma Terms not accepted"
+## 16. Model downloads (historical: Gemma terms gate removed)
 
-The LLM weights are not MIT; they carry the Gemma Terms of Use. `aivoice
-download` therefore refuses the `llm` group until the terms are accepted, and
-records the acceptance (with a UTC timestamp and the terms version) under
-`licenses/model-terms.json` in the data root.
-
-The message names the two ways forward:
-
-```bash
-aivoice download   # non-interactive, scripts and CI
-```
-
-or run `aivoice download` in a terminal and answer the prompt. Other groups
-(`stt`, `tts`, `vad`, `kokoro`) are not gated and can be fetched immediately. If
-you do not want the LLM at all, `--profile fast_call` and `--mode passthrough`
-run without it and need nothing accepted.
+The default LLM is now Qwen 2.5 1.5B (Apache-2.0, ungated), so `aivoice
+download` no longer refuses the `llm` group or writes `licenses/model-terms.json`.
+If you still see a terms prompt, you are on a pre-migration build; upgrade the
+package. Other groups (`stt`, `tts`, `vad`, `kokoro`) are also ungated. If you
+do not want the LLM at all, `--profile fast_call` and `--mode passthrough`
+run without it.
 
 ## 17. Cold first turn is slow (prefill)
 
@@ -531,10 +522,8 @@ price/name disappears:
 - No capture device / no PulseAudio: `aivoice doctor` lists the detected
   devices and the exact package to install; `aivoice setup --simulate` runs the
   whole flow against fakes so CI and containers never need hardware.
-- Gemma terms not accepted: `aivoice download` refuses the `llm` group until
-  `aivoice download` (or an interactive prompt) records
-  acceptance under `licenses/model-terms.json`. Other groups download
-  immediately.
+- Model terms (historical): the Gemma terms gate was removed with the Qwen
+  migration; `aivoice download` fetches the LLM without a prompt.
 - Missing virtual mic: `aivoice route on` (or `scripts/virtual_mic.sh on`) is
   idempotent; `aivoice route status` reports whether `AI_Clean_Microphone`
   exists. Re-run after a PulseAudio/PipeWire restart.

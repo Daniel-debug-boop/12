@@ -263,9 +263,9 @@ a buyer's reviewer asks about, and the gaps that were tracked in
   `scripts/install.sh --license-mode gpl|mit|auto` selects it at install time
   and records the choice in the install manifest; `requirements-core.lock` is
   the MIT-only dependency set.
-- **Model terms gate**: `aivoice download` refuses to fetch the Gemma weights
-  until the Gemma Terms are accepted, and records the acceptance under
-  `licenses/model-terms.json`. `` accepts non-interactively.
+- **Model terms gate (historical)**: removed in the Qwen migration. `aivoice download`
+  now fetches Qwen 2.5 1.5B (Apache-2.0, ungated) without a terms prompt; the
+  old `--accept-model-terms` flag and `licenses/model-terms.json` are gone.
 - **`aivoice consent verify`**: the consent ledger is now an append-only,
   SHA-256 hash chain with revocation tombstones, and `verify` reports the first
   tampered or missing entry instead of trusting the file.

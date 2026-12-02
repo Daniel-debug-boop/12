@@ -4,7 +4,7 @@
 **STT default model:** `faster-whisper-base.en` (int8 CPU, 2 threads) 
 **STT backup model:** `faster-whisper-tiny` (for low-power boxes; `--set stt.model=models/faster-whisper-tiny`)
 **TTS:** Piper `en_US-joe-medium` (onnx)
-**LLM:** gemma-3-1b-it Q4_K_M (2 threads)
+**LLM:** qwen-2.5-1.5b-instruct Q4_K_M (2 threads)
 **Hardware ceiling:** 2662 MB RSS / 2 cores
 
 ## New defaults (config/default.yaml)

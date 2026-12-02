@@ -61,7 +61,7 @@ _REPEAT_MAX_UNIT = 64
 def clean_llm_text(text: str) -> str:
     """Strip chat scaffolding, labels, markdown and stray quotes."""
     t = (text or "").strip()
-    t = re.split(r"<start_of_turn>|<end_of_turn>", t)[0]
+    t = re.split(r"<\|im_start\|>|<\|im_end\|>|<start_of_turn>|<end_of_turn>", t)[0]
     t = re.sub(r"^\s*(?:rewritten|output|translation|answer|result)\s*[:\-]\s*", "", t, flags=re.IGNORECASE)
     t = re.sub(r"^\s*(?:sure|certainly|of course|here(?:'s| is)[^:]*:)\s*[,!.]?\s*", "", t, flags=re.IGNORECASE)
     t = re.sub(r"[*_`#>]+", "", t)
@@ -303,12 +303,13 @@ class Rewriter:
             {"role": "user", "content": text},
         ]
 
-    def _gemma_prompt(self, messages: list[dict]) -> str:
+    def _qwen_prompt(self, messages: list[dict]) -> str:
         system = next((m["content"] for m in messages if m["role"] == "system"), "")
         user = next((m["content"] for m in messages if m["role"] == "user"), "")
         return (
-            f"<start_of_turn>user\n{system}\n\n{user}<end_of_turn>\n"
-            "<start_of_turn>model\n"
+            f"<|im_start|>system\n{system}<|im_end|>\n"
+            f"<|im_start|>user\n{user}<|im_end|>\n"
+            "<|im_start|>assistant\n"
         )
 
     def stream(
@@ -338,7 +339,7 @@ class Rewriter:
             "temperature": float(self.cfg.temperature),
             "top_p": float(self.cfg.top_p),
             "repeat_penalty": float(self.cfg.repeat_penalty),
-            "stop": ["<end_of_turn>", "<start_of_turn>", "\n\n"],
+            "stop": ["<|im_end|>", "<|im_start|>", "<end_of_turn>", "<start_of_turn>", "\n\n"],
             "stream": True,
             # Greedy decoding (temperature 0) is already deterministic; caching
             # the prompt keeps the ~130-token system prompt out of every turn.
@@ -356,7 +357,7 @@ class Rewriter:
                 log.warning("chat template failed (%s); falling back to manual Qwen prompt", exc)
                 self._manual_template = True
         if iterator is None:
-            iterator = self._llm.create_completion(prompt=self._gemma_prompt(messages), **params)
+            iterator = self._llm.create_completion(prompt=self._qwen_prompt(messages), **params)
 
         produced = 0
         recent = ""

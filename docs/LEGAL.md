@@ -59,8 +59,9 @@ insurance, social welfare). Do not market the live-rewrite feature into those
 workflows without reviewing that clause.
 
 If any of this is unattractive, the `fast_call` profile and `passthrough` mode
-run with no Gemma at all — that is a fully permissive configuration apart from
-the TTS engine.
+run with no LLM at all — that is a fully permissive configuration apart from
+the TTS engine. The Gemma obligations above apply only if you redistribute the
+legacy Gemma weights; the default install ships Qwen 2.5 (Apache-2.0).
 
 ## 3. Voice licensing
 

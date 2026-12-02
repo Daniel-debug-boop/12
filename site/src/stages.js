@@ -37,7 +37,7 @@ export const STAGES = [
     output: "Checked rewrite or translation",
     color: "#a4492a",
     detail:
-      "Near-miss spellings are repaired, then names, prices and times are masked before Gemma 3 1B sees the text. If the model drops a mask, the rewrite is rejected and the corrected transcript is spoken instead.",
+      "Near-miss spellings are repaired, then names, prices and times are masked before Qwen 2.5 1.5B sees the text. If the model drops a mask, the rewrite is rejected and the corrected transcript is spoken instead.",
   },
   {
     id: "speak",

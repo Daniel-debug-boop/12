@@ -65,9 +65,8 @@ jobs:
       - name: Download the real models
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-        # Accepting the Gemma Terms on an unattended runner is recorded in
-        # licenses/model-terms.json and is required before the LLM weights
-        # download; the project itself is MIT.
+        # The default LLM is Qwen 2.5 1.5B (Apache-2.0, ungated); no terms
+        # acceptance is required. The project core is MIT.
         run: python -m aivoice download
       - name: Verify the downloads against their published checksums
         run: python -m aivoice doctor --json > doctor.json || true

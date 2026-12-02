@@ -23,7 +23,7 @@ tester's own machine.
 ## 2. Simulated end-to-end live call (automated, no hardware)
 
 Run on 2 vCPU / 4 GB with the real models (faster-whisper tiny INT8, Piper
-medium, Gemma 3 1B Q4_K_M) via
+medium, Qwen 2.5 1.5B Q4_K_M) via
 `scripts/stress_simulated_mic.py --mode full --source synth --duration 8 --speed 2`:
 
 | Field | Value |

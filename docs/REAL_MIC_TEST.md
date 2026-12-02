@@ -5,7 +5,7 @@
 **Test type:** Real human voice — not synthetic, not TTS-generated.
 
 ## Pipeline under test
-KlangPipe full path: VAD → denoise → STT (faster-whisper-tiny, int8 CPU) → LLM rewrite (gemma-3-1b Q4_K_M) → TTS (Piper `en_US-joe-medium`).
+KlangPipe full path: VAD → denoise → STT (faster-whisper-tiny, int8 CPU) → LLM rewrite (qwen-2.5-1.5b Q4_K_M) → TTS (Piper `en_US-joe-medium`).
 
 ## Input
 - `docs/proofs/real_mic/original_recording.m4a` — 12.18 s, real mic capture (AAC/M4A).

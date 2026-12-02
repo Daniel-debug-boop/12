@@ -22,8 +22,8 @@
 #   docker run --rm -v aivoice-data:/data \
 #     aivoice once /data/in.wav -o /data/out.wav
 #
-# LICENSING: this image bundles piper-tts (GPL-3.0-or-later) and the Gemma 3
-# weights (Gemma Terms of Use). Distributing the image therefore carries the
+# LICENSING: this image bundles piper-tts (GPL-3.0-or-later) and the Qwen 2.5
+# 1.5B weights (Apache-2.0). Distributing the image therefore carries the
 # obligations in NOTICE and docs/LEGAL.md. The image ships both files.
 # ---------------------------------------------------------------------------
 FROM ubuntu:24.04

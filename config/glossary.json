@@ -7,7 +7,6 @@
     { "canonical": "PostgreSQL", "variants": ["post gress", "postgres q l", "post gres"] },
     { "canonical": "FastAPI", "variants": ["fast api", "fast a p i"] },
     { "canonical": "PyTorch", "variants": ["pie torch", "py torch"] },
-    { "canonical": "Gemma 3", "variants": ["gemma three", "gemma free"] },
     { "canonical": "Kokoro", "variants": ["kokoro tts", "ko koro"] },
     { "canonical": "Waydroid", "variants": ["way droid", "waydriod"] },
     { "canonical": "Nexora Labs", "variants": ["nexora labs", "nexora lab", "nexora"] },

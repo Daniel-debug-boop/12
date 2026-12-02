@@ -8,4 +8,4 @@ contact_links:
     about: Please report vulnerabilities privately, never in a public issue.
   - name: Licensing and commercial use
     url: https://github.com/Daniel-debug-boop/KlangPipe/blob/main/docs/LEGAL.md
-    about: GPL engine, Gemma terms, voices and consent obligations.
+    about: GPL engine, Qwen licensing, voices and consent obligations.

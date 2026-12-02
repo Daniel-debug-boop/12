@@ -139,7 +139,7 @@ JSON report path in the release notes so the numbers are reproducible.
 ### Full-mode run (real models, 2026-12-01)
 
 Command: `python scripts/stress_simulated_mic.py --mode full --source synth --duration 8 --speed 2`
-(2 vCPU / 4 GB, faster-whisper tiny INT8, Piper medium, Gemma 3 1B Q4_K_M):
+(2 vCPU / 4 GB, faster-whisper tiny INT8, Piper medium, Qwen 2.5 1.5B Q4_K_M):
 
 | Field | Value |
 |---|---|

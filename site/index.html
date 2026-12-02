@@ -239,7 +239,7 @@ scanned 37 file(s) · 4.2 MB · 1,204 transcript(s)
             <p class="eyebrow eyebrow--cream">Before anything loads</p>
             <h3>Free VRAM is a gate, not a guess.</h3>
             <p>
-              Gemma 3 1B Q4_K_M is 806 MB of weights; Kokoro-82M adds 354 MB.
+              Qwen 2.5 1.5B Q4_K_M is 1.1 GB of weights; Kokoro-82M adds 354 MB.
               KlangPipe compares the model footprint plus headroom against free
               VRAM and free RAM before it offloads a layer. Tight headroom keeps
               the stage on CPU instead of thrashing.
@@ -248,7 +248,7 @@ scanned 37 file(s) · 4.2 MB · 1,204 transcript(s)
 
           <div class="vram__panel">
             <p class="vram__label">Example plan</p>
-            <div><span>Gemma 3 1B Q4_K_M</span><b>806 MB</b></div>
+            <div><span>Qwen 2.5 1.5B Q4_K_M</span><b>1.1 GB</b></div>
             <div><span>Context + runtime</span><b>384 MB</b></div>
             <div><span>Free VRAM found</span><b>7.2 GB</b></div>
             <div><span>Result</span><b class="ok">offload all layers</b></div>
@@ -311,7 +311,7 @@ scanned 37 file(s) · 4.2 MB · 1,204 transcript(s)
       </div>
       <p class="footer__word">AIVOICE</p>
       <div class="footer__bottom">
-        <span>MIT core · GPL-3.0 Piper · Gemma Terms</span>
+        <span>MIT core · GPL-3.0 Piper · Apache-2.0 Qwen</span>
         <span>© 2026 KlangPipe</span>
       </div>
     </footer>

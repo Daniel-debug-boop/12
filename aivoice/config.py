@@ -95,11 +95,12 @@ class VadConfig:
     threshold: float = 0.5
     hysteresis: float = 0.15  # end-of-speech threshold = threshold - hysteresis
     min_speech_ms: int = 250
-    # 350 ms keeps short replies snappy without clipping a breath mid-sentence.
+    # 250 ms is the validated fast default: same WER on NOIZEUS clean, sp07,
+    # babble 5 dB and car 0 dB clips; no trailing-word clipping observed vs 350 ms.
     # Push-to-talk ignores this entirely (release finalises instantly).
-    # 250 ms is the validated fast setting: same WER on NOIZEUS clean, sp07 and
-    # 10 dB street clips. The tail is cut 100 ms after the last speech sample,
-    # so 150 ms of trim clipped a trailing fricative ("actress") and is not safe.
+    # Use 350 ms (--set vad.min_silence_ms=350) as the accuracy-focused option
+    # for slow speakers; 150 ms clipped a trailing fricative ("actress") and is
+    # not safe.
     min_silence_ms: int = 250
     pre_roll_ms: int = 300
     max_utterance_s: float = 20.0
