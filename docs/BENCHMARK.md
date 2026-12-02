@@ -41,24 +41,45 @@ per clause; it is now ~0.4 s.
 ## GPU: Tesla T4 (Colab) — measured
 
 Measured on **NVIDIA Tesla T4 (15 GB), CUDA 12, Python 3.12** with
-`stt.device: auto` resolving through ctranslate2 to `cuda/float16`. The run
-below is 9.52 s of synthesized speech and the JSON is `logs/bench_t4.json`.
+`stt.device: auto` resolving through ctranslate2 to `cuda/float16`, on commit
+`8354fae`. The raw JSON is committed as
+[`docs/benchmarks/t4-2026-12-02.json`](benchmarks/t4-2026-12-02.json).
 
 | Stage | n | p50 | p95 | max |
 |-------|---|-----|-----|-----|
-| Denoise | 5 | 1.2 ms | 1.3 ms | 1.3 ms |
-| STT (9.52 s audio) | 5 | 97 ms | 112 ms | 116 ms |
-| TTS (one clause) | 5 | 370 ms | 380 ms | 382 ms |
+| Denoise | 5 | 1.16 ms | 1.27 ms | 1.29 ms |
+| STT (9.46 s audio) | 5 | 98 ms | 108 ms | 108 ms |
+| TTS (one clause) | 5 | 365 ms | 376 ms | 378 ms |
 | Fast-skip guard | 2000 | 0.02 ms | 0.02 ms | — |
 | Clause chunker | 500 | 0.04 ms | 0.04 ms | — |
 
-STT runs at **97.9x real time** here (97 ms for 9.52 s of audio) versus **6.4x**
+STT runs at **96.4x real time** here (98 ms for 9.46 s of audio) versus **6.4x**
 (1489 ms, tiny int8, 2 vCPU) on the CPU table above — about 15x faster on the
-same clip, which is what shows the GPU doing the decode. Across the two runs
-recorded here STT's p50 ranged 97-173 ms (RTF 58-98x, GPU clock warm-up); both
-are far from the CPU's 1489 ms. Denoise, Piper and the guard/chunker are CPU
-stages and stay in the same range as the CPU run; **TTS is the p95 bottleneck**
-on this box.
+same clip, which is what shows the GPU doing the decode. Across the runs
+recorded here STT's p50 ranged 98-173 ms (RTF 58-98x, GPU clock warm-up); all are
+far from the CPU's 1489 ms. Denoise, Piper and the guard/chunker are CPU stages
+and stay in the same range as the CPU run; **TTS is the p95 bottleneck** on this
+box.
+
+### Pipeline check on the same box
+
+`aivoice selftest` and a whole-file turn were run after the benchmark, with the
+LLM stage disabled because no llama.cpp engine can be installed there (see
+below):
+
+```
+[ ok ] tts synthesis         3.58s @ 22050Hz
+[ ok ] stt round trip        80% words matched: 'The quarterly review is scheduled for Tuesday at 4.30.'
+[ ok ] full file round trip  rewrite/needs-rewrite, out='The quarterly review is scheduled for Tuesday at 4.30'
+timings: tts_ms=389, stt_ms=78, roundtrip_ms=1441
+SELFTEST PASSED
+
+once voice_proof.wav -> 3 utterances, action=skip_llm (already-grammatical),
+out/once.wav written, ONCE_RC 0
+```
+
+Both used `faster-whisper-base.en (cuda/float16)`, so the end-to-end file path,
+not just the bench loop, ran its decoder on the T4.
 
 `llm n_gpu_layers(auto)` reports **-1** (every layer offloads) and
 `gpu backends` reports `cuda: True`. The LLM row is nevertheless **absent from

@@ -1,0 +1,37 @@
+{
+  "generated_at": "2026-12-02T05:16:23",
+  "audio_s": 9.462125,
+  "bottleneck": "tts",
+  "stages": {
+    "denoise": {
+      "count": 5,
+      "p50_ms": 1.16,
+      "p95_ms": 1.27,
+      "max_ms": 1.29
+    },
+    "stt": {
+      "count": 5,
+      "p50_ms": 98.14,
+      "p95_ms": 107.8,
+      "max_ms": 108.19
+    },
+    "tts": {
+      "count": 5,
+      "p50_ms": 364.6,
+      "p95_ms": 376.13,
+      "max_ms": 377.67
+    },
+    "guard": {
+      "count": 2000,
+      "p50_ms": 0.02,
+      "p95_ms": 0.02,
+      "max_ms": 0
+    },
+    "chunker": {
+      "count": 500,
+      "p50_ms": 0.04,
+      "p95_ms": 0.04,
+      "max_ms": 0
+    }
+  }
+}
