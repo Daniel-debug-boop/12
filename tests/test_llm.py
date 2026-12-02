@@ -162,3 +162,43 @@ def test_partial_viability_is_monotone_and_never_optimistic():
     assert seen
     # An unrelated partial never passes, so the gate cannot speak a hallucination.
     assert not partial_rewrite_is_viable(source, "The weather is nice today and I like it.")
+
+
+def test_qwen_fallback_prompt_formats_system_and_user():
+    from aivoice.config import LlmConfig
+    from aivoice.stages.llm import Rewriter
+
+    messages = [
+        {"role": "system", "content": "SYSTEM RULES"},
+        {"role": "user", "content": "hello there"},
+    ]
+    prompt = Rewriter(LlmConfig())._qwen_prompt(messages)
+
+    assert "SYSTEM RULES" in prompt
+    assert "hello there" in prompt
+    assert prompt.endswith("assistant\n")
+
+
+def test_qwen_fallback_prompt_does_not_emit_gemma_tokens():
+    from aivoice.config import LlmConfig
+    from aivoice.stages.llm import Rewriter
+
+    messages = [
+        {"role": "system", "content": "SYSTEM RULES"},
+        {"role": "user", "content": "hello there"},
+    ]
+    prompt = Rewriter(LlmConfig())._qwen_prompt(messages)
+
+    assert "<start_of_turn>" not in prompt
+    assert "<end_of_turn>" not in prompt
+
+
+def test_clean_llm_text_handles_qwen_special_tokens():
+    from aivoice.stages.llm import clean_llm_text
+
+    raw = "assistant\nThe answer is 42<|im_end|>\n<|im_start|>assistant\nmore"
+    out = clean_llm_text(raw)
+
+    assert "The answer is 42" in out
+    assert "<|im_start|>" not in out
+    assert "<|im_end|>" not in out

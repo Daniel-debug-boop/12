@@ -4,6 +4,7 @@ Full footprint including optional Kokoro: ~1.6 GB
     Qwen 2.5 1.5B Q4_K_M  1.1 GB  (default LLM, ungated, Apache-2.0)
     Piper voice + config    63 MB  (default, ~10x faster on CPU)
     Whisper base.en       151 MB  (default STT; better noisy accuracy)
+    Whisper base          151 MB  (multilingual; downloaded by default for auto-detect/translation)
     Whisper tiny           78 MB  (kept as a low-power fallback)
     Silero VAD int8        0.6 MB
     Kokoro fp32 + voices   354 MB  (optional; separate download)
@@ -73,18 +74,16 @@ ARTIFACTS: tuple[Artifact, ...] = (
     Artifact("stt", "whisper base.en vocab", f"{_HF}/Systran/faster-whisper-base.en/resolve/main/vocabulary.txt",
              "faster-whisper-base.en/vocabulary.txt", 422309,
              "ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf"),
-    # ---- STT (extra): multilingual base + small.en for noisy/multilingual use ----
-    # Opt-in via `aivoice download --only stt-extra`. These are NOT in the default
-    # download to keep the footprint (~0.95 GB) small; fetch them when you need
-    # non-English transcription (base) or better noisy-audio accuracy (small.en,
-    # ~2.3x slower than base.en).
-    Artifact("stt-extra", "whisper base (multilingual) config", f"{_HF}/Systran/faster-whisper-base/resolve/main/config.json",
+    # ---- STT: multilingual base (default; enables auto-detect and translation) ----
+    # Downloaded by default so non-English speech works out of the box. small.en
+    # remains opt-in via `aivoice download --only stt-extra`.
+    Artifact("stt", "whisper base (multilingual) config", f"{_HF}/Systran/faster-whisper-base/resolve/main/config.json",
              "faster-whisper-base/config.json", 2309),
-    Artifact("stt-extra", "whisper base (multilingual) weights", f"{_HF}/Systran/faster-whisper-base/resolve/main/model.bin",
+    Artifact("stt", "whisper base (multilingual) weights", f"{_HF}/Systran/faster-whisper-base/resolve/main/model.bin",
              "faster-whisper-base/model.bin", 145217532),
-    Artifact("stt-extra", "whisper base (multilingual) tokenizer", f"{_HF}/Systran/faster-whisper-base/resolve/main/tokenizer.json",
+    Artifact("stt", "whisper base (multilingual) tokenizer", f"{_HF}/Systran/faster-whisper-base/resolve/main/tokenizer.json",
              "faster-whisper-base/tokenizer.json", 2203239),
-    Artifact("stt-extra", "whisper base (multilingual) vocab", f"{_HF}/Systran/faster-whisper-base/resolve/main/vocabulary.txt",
+    Artifact("stt", "whisper base (multilingual) vocab", f"{_HF}/Systran/faster-whisper-base/resolve/main/vocabulary.txt",
              "faster-whisper-base/vocabulary.txt", 459861),
     Artifact("stt-extra", "whisper small.en config", f"{_HF}/Systran/faster-whisper-small.en/resolve/main/config.json",
              "faster-whisper-small.en/config.json", 2657),

@@ -166,7 +166,7 @@ class Transcriber:
                     log.warning(
                         "STT model %s is English-only but language=%r requested; "
                         "multilingual model %s is not installed. Run "
-                        "`aivoice download --only stt-extra` or set stt.model manually.",
+                        "`aivoice download` (multilingual base ships by default) or set stt.model manually.",
                         self.cfg.model, lang, alt,
                     )
         p = Path(model)

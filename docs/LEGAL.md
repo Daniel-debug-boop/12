@@ -38,6 +38,14 @@ which option the shipped product uses is still the owner's decision** -- the
 engineering side is now unambiguous either way. Option B (process isolation)
 is not implemented: it needs counsel sign-off before code is worth writing.
 
+## 1a. Weight vs. engine/runtime licences
+
+The licence statements above and in the downloader describe the *model weights*
+only. Engine and runtime dependencies keep their own licences: Piper is
+GPL-3.0-or-later, faster-whisper/CTranslate2 and llama.cpp are MIT, and the
+Python packages follow their own terms. Shipping the weights under
+MIT/Apache-2.0/CC0 does not relicense the engine.
+
 ## 2. LLM stack (now open)
 
 The default LLM is Qwen 2.5 (Apache-2.0), shipped as GGUF (Q4_K_M). There are
