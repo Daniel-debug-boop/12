@@ -41,22 +41,24 @@ per clause; it is now ~0.4 s.
 ## GPU: Tesla T4 (Colab) — measured
 
 Measured on **NVIDIA Tesla T4 (15 GB), CUDA 12, Python 3.12** with
-`stt.device: auto` resolving through ctranslate2 to `cuda/float16`. The run is
-10.07 s of synthesized speech and the JSON is `logs/bench_t4.json`.
+`stt.device: auto` resolving through ctranslate2 to `cuda/float16`. The run
+below is 9.52 s of synthesized speech and the JSON is `logs/bench_t4.json`.
 
 | Stage | n | p50 | p95 | max |
 |-------|---|-----|-----|-----|
-| Denoise | 5 | 1.3 ms | 1.4 ms | 1.5 ms |
-| STT (10.07 s audio) | 5 | 173 ms | 182 ms | 184 ms |
-| TTS (one clause) | 5 | 398 ms | 574 ms | 574 ms |
+| Denoise | 5 | 1.2 ms | 1.3 ms | 1.3 ms |
+| STT (9.52 s audio) | 5 | 97 ms | 112 ms | 116 ms |
+| TTS (one clause) | 5 | 370 ms | 380 ms | 382 ms |
 | Fast-skip guard | 2000 | 0.02 ms | 0.02 ms | — |
 | Clause chunker | 500 | 0.04 ms | 0.04 ms | — |
 
-STT runs at **58.2x real time** here (173 ms for 10.07 s of audio) versus
-**6.4x** (1489 ms, tiny int8, 2 vCPU) on the CPU table above — roughly 8.6x
-faster on the same clip, which is what shows the GPU is doing the decode.
-Denoise, Piper and the guard/chunker are CPU stages and stay in the same range
-as the CPU run; **TTS is the p95 bottleneck** on this box.
+STT runs at **97.9x real time** here (97 ms for 9.52 s of audio) versus **6.4x**
+(1489 ms, tiny int8, 2 vCPU) on the CPU table above — about 15x faster on the
+same clip, which is what shows the GPU doing the decode. Across the two runs
+recorded here STT's p50 ranged 97-173 ms (RTF 58-98x, GPU clock warm-up); both
+are far from the CPU's 1489 ms. Denoise, Piper and the guard/chunker are CPU
+stages and stay in the same range as the CPU run; **TTS is the p95 bottleneck**
+on this box.
 
 `llm n_gpu_layers(auto)` reports **-1** (every layer offloads) and
 `gpu backends` reports `cuda: True`. The LLM row is nevertheless **absent from
@@ -83,9 +85,12 @@ python3 -m venv --system-site-packages --without-pip .venv
 
 `aivoice` locates torch's bundled `nvidia/*/lib` directories itself
 (`aivoice/gpu_libs.py`) and preloads them, so no `LD_LIBRARY_PATH` export is
-needed in a venv. If the CUDA runtime still cannot load, the STT stage logs a
-warning and rebuilds on CPU/INT8 for that turn instead of failing it, so a GPU
-box degrades to CPU rather than dropping the call.
+needed in a venv. That is how the run above was measured on commit `9da3451`:
+the shell had only `LD_LIBRARY_PATH=/usr/lib64-nvidia`, the discovery step still
+listed every `nvidia/*/lib` directory, and STT loaded `cuda/float16`. If the CUDA
+runtime still cannot load, the STT stage logs a warning and rebuilds on CPU/INT8
+for that turn instead of failing it, so a GPU box degrades to CPU rather than
+dropping the call.
 
 ## TTS backend A/B (same 4.16 s sentence, 2 threads)
 
