@@ -81,23 +81,39 @@ def _cuda_devices() -> int:
     return 0
 
 
-_CUDA_RUNTIME_HINTS: tuple[str, ...] = (
-    "libcublas",
-    "libcudart",
-    "libcudnn",
-    "libnvrtc",
-    "cuda driver",
-    "no cuda",
-    "cuda error",
+# A message only counts as a CUDA problem when it names CUDA *and* reads like a
+# load failure.  Matching on the failure text alone ("cannot be loaded", "failed
+# to load") would turn a real decode bug into a silent CPU fallback and hide it.
+_CUDA_TOKENS: tuple[str, ...] = (
+    "cuda",
+    "cublas",
+    "cudart",
+    "cudnn",
+    "nvrtc",
+    "libcuda",
+    "nvidia",
+    "gpu",
+)
+_CUDA_FAILURE_TOKENS: tuple[str, ...] = (
+    "not found",
+    "no such file",
+    "cannot open shared object",
     "cannot be loaded",
+    "could not be loaded",
     "failed to load",
+    "unavailable",
+    "not available",
+    "insufficient",
+    "error",
 )
 
 
 def _is_cuda_runtime_error(exc: BaseException) -> bool:
-    """True when the CUDA runtime failed to load (not an audio/decode problem)."""
+    """True only when a *CUDA* runtime failure is what broke the decode."""
     text = str(exc).lower()
-    return any(hint in text for hint in _CUDA_RUNTIME_HINTS)
+    if not any(token in text for token in _CUDA_TOKENS):
+        return False
+    return any(token in text for token in _CUDA_FAILURE_TOKENS)
 
 
 def resolve_runtime(device: str, compute_type: str) -> tuple[str, str]:

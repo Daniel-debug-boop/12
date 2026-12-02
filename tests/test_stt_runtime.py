@@ -26,6 +26,17 @@ def test_explicit_device_and_compute_type_always_win(monkeypatch):
     assert stt_mod.resolve_runtime("cuda", "int8_float16") == ("cuda", "int8_float16")
 
 
+def test_cuda_error_match_needs_a_cuda_token_and_a_load_failure():
+    assert stt_mod._is_cuda_runtime_error(
+        RuntimeError("Library libcublas.so.12 is not found or cannot be loaded")
+    )
+    assert stt_mod._is_cuda_runtime_error(RuntimeError("CUDA driver version is insufficient"))
+    # Non-CUDA failures must never be turned into a quiet CPU fallback.
+    assert not stt_mod._is_cuda_runtime_error(RuntimeError("audio buffer cannot be loaded"))
+    assert not stt_mod._is_cuda_runtime_error(RuntimeError("no such file: model.bin"))
+    assert not stt_mod._is_cuda_runtime_error(ValueError("bad temperature schedule"))
+
+
 class _Info:
     language = "en"
     language_probability = 0.9

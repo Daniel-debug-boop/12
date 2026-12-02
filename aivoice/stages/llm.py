@@ -250,6 +250,14 @@ class Rewriter:
             except Exception:  # noqa: BLE001
                 threads = max(1, min(8, os.cpu_count() or 4))
         gpu_layers = gpu_layers_for(self.cfg.backend)
+        if gpu_layers:
+            # The llama.cpp CUDA wheel dlopens libcublas by soname, which a venv
+            # cannot resolve on its own: surface torch's bundled libs first.
+            from ..gpu_libs import ensure_cuda_libraries
+
+            dirs = ensure_cuda_libraries()
+            if dirs:
+                log.debug("LLM: CUDA libraries preloaded from %s", ", ".join(dirs))
         if self.cfg.backend == "oci":
             log.info(
                 "llm.backend=oci is a cloud target: this process still runs the "
