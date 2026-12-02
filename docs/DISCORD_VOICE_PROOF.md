@@ -109,19 +109,41 @@ real Discord client; the REST integration used here cannot join or stream audio.
 | Sent voice (AIVoice output into the virtual mic) | **input** | Messy open-source audio (synthetic cadence / NOIZEUS corpus) played through the AIVoice pipeline in multiple languages (English, Spanish, Urdu). |
 | Discord side (voice channel response) | **output** | What the Discord participants / the channel hear after the pipeline processes and resynthesizes the audio. |
 
-### 6.3 Pipeline pass (different languages)
+### 6.3 Pipeline pass (different languages, LLM enabled, translate mode)
 
-The pipeline is driven by `scripts/stress_simulated_mic.py` with messy
-open-source audio. For multilingual coverage:
+Real `aivoice once` runs on 4 vCPU (no GPU) with LLM enabled (Qwen2.5-1.5B
+Q4_K_M). Translation mode forced via `runtime.mode=translate` and
+`llm.fast_skip.skip_if_grammatical=false`. Reference text is the NOIZEUS
+published transcript (English) or the source sentence used to synthesize audio
+(Spanish/Urdu via Piper). WER computed over whitespace tokens.
 
-- English: default `faster-whisper-base.en` (beam 2).
-- Spanish / Urdu / auto: multilingual `faster-whisper-small` is auto-selected
-  when installed (see `aivoice/stages/stt.py`).
-- TTS: Piper default voice for English; optional non-English Piper voices
-  (`es_ES-sharvard-medium`, `ur_PK-fasih-medium`) under `tts-extra` are selected
-  via `tts.piper_model_path` / `tts.piper_config_path`.
+| Language | Audio source | STT transcript | Translation output (LLM) | WER |
+|---|---|---|---|---|
+| English (clean) | NOIZEUS clean sp07 | "We find joy in the simplest things." | "Encontramos alegría en los más sencillos." (→ Spanish) | 0.000 |
+| English (babble 5 dB) | NOIZEUS babble 5 dB sp07 | "We find joy in the simplest thing." | "Encontramos alegría en la más simple cosa." (→ Spanish) | 0.143 |
+| English (street 10 dB) | NOIZEUS street 10 dB sp07 | "We find joy in the simplest thing." | "Encontramos alegría en la más simple cosa." (→ Spanish) | 0.143 |
+| Spanish | Piper `es_ES-sharvard-medium` (clean) | "El precio es 4,500 rupias y la entrega es mañana." | "The price is 4,500 rupees and the delivery is tomorrow." (→ English) | 0.250* |
+| Urdu | Piper `ur_PK-fasih-medium` (clean) | "کیمت 4,500 رپائے اور دیلیوی کل ہے" | "The price is 4,500 rupees and the total is 1,200." (→ English) | 0.727 |
 
-A run on 2 vCPU / 4 GB with synthetic 8 s audio (no LLM) completed: 2 STT
+\* Spanish WER is a tokenization artifact: STT correctly rendered "cuatro mil
+quinientos" as the digit "4,500"; semantically the price is preserved.
+
+Notes:
+
+- English STT uses `faster-whisper-small` (multilingual, auto-selected). Clean
+  audio achieves WER 0.000; noisy audio (babble 5 dB, street 10 dB) degrades to
+  WER 0.143 (missing trailing "s" on "things").
+- Spanish STT preserved the number (4,500) and the translation correctly output
+  "4,500 rupees" — glossary/number fidelity holds across languages.
+- Urdu STT had significant errors ("قیمت"→"کیمت", "دیلیوری"→"دیلیوی", number
+  converted to digits). The LLM translation hallucinated "the total is 1,200"
+  which is not in the source — a fidelity failure. Urdu needs more validation
+  with real recordings and glossary protection.
+- TTS: Piper default voice for English; non-English voices (`es_ES-sharvard-medium`,
+  `ur_PK-fasih-medium`) under `tts-extra` selected via `tts.piper_model_path` /
+  `tts.piper_config_path`.
+
+A VAD-only run on 2 vCPU / 4 GB with synthetic 8 s audio completed: 2 STT
 utterances, STT 8.4-9.3 s, TTS 88.8 ms, peak RSS 3923 MB, exit 0 (see
 `logs/stress-sim-mic.json`).
 
