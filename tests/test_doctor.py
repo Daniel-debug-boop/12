@@ -124,11 +124,39 @@ def test_doctor_accepts_linux_without_a_warning(monkeypatch):
     assert (status, label) == ("ok", "platform")
 
 
+def _force_backends(monkeypatch, *, cuda: bool, suggestion: str) -> None:
+    """Pin the detected backend: it is a property of the test machine.
+
+    Without this, the same assertion passes on a CPU-only box and fails on a GPU
+    one, which is exactly the kind of test that breaks CI.
+    """
+    import aivoice.config as config_mod
+
+    monkeypatch.setattr(
+        config_mod,
+        "_probe_gpu_backends",
+        lambda **_: {"cuda": cuda, "rocm": False, "vulkan": False, "metal": False, "oci": False},
+    )
+    monkeypatch.setattr(config_mod, "suggest_llm_backend", lambda **_: suggestion)
+
+
 def test_doctor_json_output_is_valid_json(monkeypatch, capsys):
     monkeypatch.setattr(cli, "_cfg", lambda args: Config())
     monkeypatch.setattr(cli, "_doctor_checks", lambda cfg: [("warn", "sample", "detail")])
+    _force_backends(monkeypatch, cuda=False, suggestion="cpu")
 
     assert cli.cmd_doctor(SimpleNamespace(json=True)) == 0
     result = json.loads(capsys.readouterr().out)
 
     assert result == [{"status": "warn", "check": "sample", "detail": "detail"}, {"status": "ok", "check": "LLM backend", "detail": "detected: CPU"}]
+
+
+def test_doctor_reports_the_detected_gpu_backend(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_cfg", lambda args: Config())
+    monkeypatch.setattr(cli, "_doctor_checks", lambda cfg: [])
+    _force_backends(monkeypatch, cuda=True, suggestion="cuda")
+
+    assert cli.cmd_doctor(SimpleNamespace(json=True)) == 0
+    result = json.loads(capsys.readouterr().out)
+
+    assert result == [{"status": "ok", "check": "LLM backend", "detail": "detected: CUDA"}]
