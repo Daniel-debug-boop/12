@@ -49,6 +49,7 @@ stt:
   temperature_fallback: true  # retry noisy segments with higher temperature
   compression_ratio_threshold: 2.4
   log_prob_threshold: -1.0
+  rescue_model: models/faster-whisper-small
   vad_filter: false           # pipeline VAD already trimmed; true for raw files
   normalize_audio: true       # RMS-normalise before decoding (whisper is level-sensitive)
   target_rms_db: -20.0

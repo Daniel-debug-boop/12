@@ -85,6 +85,16 @@ ARTIFACTS: tuple[Artifact, ...] = (
              "faster-whisper-base/tokenizer.json", 2203239),
     Artifact("stt", "whisper base (multilingual) vocab", f"{_HF}/Systran/faster-whisper-base/resolve/main/vocabulary.txt",
              "faster-whisper-base/vocabulary.txt", 459861),
+    # ---- STT: multilingual small (default; better non-English/Urdu accuracy) ----
+    Artifact("stt", "whisper small (multilingual) config", f"{_HF}/Systran/faster-whisper-small/resolve/main/config.json",
+             "faster-whisper-small/config.json", 2370),
+    Artifact("stt", "whisper small (multilingual) weights", f"{_HF}/Systran/faster-whisper-small/resolve/main/model.bin",
+             "faster-whisper-small/model.bin", 483546902,
+             "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671"),
+    Artifact("stt", "whisper small (multilingual) tokenizer", f"{_HF}/Systran/faster-whisper-small/resolve/main/tokenizer.json",
+             "faster-whisper-small/tokenizer.json", 2203239),
+    Artifact("stt", "whisper small (multilingual) vocab", f"{_HF}/Systran/faster-whisper-small/resolve/main/vocabulary.txt",
+             "faster-whisper-small/vocabulary.txt", 459861),
     Artifact("stt-extra", "whisper small.en config", f"{_HF}/Systran/faster-whisper-small.en/resolve/main/config.json",
              "faster-whisper-small.en/config.json", 2657),
     Artifact("stt-extra", "whisper small.en weights", f"{_HF}/Systran/faster-whisper-small.en/resolve/main/model.bin",
@@ -139,6 +149,15 @@ ARTIFACTS: tuple[Artifact, ...] = (
     Artifact("tts", "piper config", f"{_HF}/rhasspy/piper-voices/resolve/main/en/en_US/joe/medium/en_US-joe-medium.onnx.json",
              "piper/en_US-joe-medium.onnx.json", 6284,
              "9b91a652090ffa8a49e36569afa9acc8ead2b3a22a950e8e6ca11914f3e85d56"),
+    # ---- Optional non-English TTS: Piper voices (opt-in via `aivoice download --only tts-extra`) ----
+    Artifact("tts-extra", "piper spanish voice", f"{_HF}/rhasspy/piper-voices/resolve/main/es/es_ES/sharvard/medium/es_ES-sharvard-medium.onnx",
+             "piper/es_ES-sharvard-medium.onnx", 76733615),
+    Artifact("tts-extra", "piper spanish config", f"{_HF}/rhasspy/piper-voices/resolve/main/es/es_ES/sharvard/medium/es_ES-sharvard-medium.onnx.json",
+             "piper/es_ES-sharvard-medium.onnx.json", 350),
+    Artifact("tts-extra", "piper urdu voice", f"{_HF}/rhasspy/piper-voices/resolve/main/ur/ur_PK/fasih/medium/ur_PK-fasih-medium.onnx",
+             "piper/ur_PK-fasih-medium.onnx", 64832023),
+    Artifact("tts-extra", "piper urdu config", f"{_HF}/rhasspy/piper-voices/resolve/main/ur/ur_PK/fasih/medium/ur_PK-fasih-medium.onnx.json",
+             "piper/ur_PK-fasih-medium.onnx.json", 338),
 )
 
 

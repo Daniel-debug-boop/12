@@ -148,7 +148,7 @@ def build_parser() -> argparse.ArgumentParser:
     hw.set_defaults(func=cmd_hardware)
 
     dl = sub.add_parser("download", parents=[common], help="download the models")
-    dl.add_argument("--only", choices=["stt", "stt-extra", "vad", "llm", "tts", "kokoro", "chatterbox"], default=None)
+    dl.add_argument("--only", choices=["stt", "stt-extra", "vad", "llm", "tts", "tts-extra", "kokoro", "chatterbox"], default=None)
     dl.add_argument("--tier", default=None, choices=["entry_cpu", "mid_tier", "gpu_ultra"], help="hardware tier (auto-detected if omitted)")
     dl.add_argument("--force", action="store_true")
     dl.add_argument("--verify", action="store_true")

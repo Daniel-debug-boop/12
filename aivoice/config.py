@@ -153,7 +153,7 @@ class SttConfig:
     # re-decode once with it and keep the higher-confidence result. Keeps the
     # fast path (base.en) on clean audio; only noisy/uncertain turns pay the
     # extra latency. Leave None to disable.
-    rescue_model: str | None = None
+    rescue_model: str | None = "models/faster-whisper-small"
     rescue_logprob_threshold: float = -0.9
 
 

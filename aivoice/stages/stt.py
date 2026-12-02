@@ -152,6 +152,18 @@ class Transcriber:
         lang = self.cfg.language
         non_english = lang is not None and str(lang).lower() not in ("en", "english", "")
         auto = lang is None
+        # Prefer the multilingual small model when it is installed: it is
+        # materially more accurate than base on Urdu/Hindi/etc. while keeping
+        # the English base.en path untouched for English.
+        if auto or non_english:
+            small_rel = "models/faster-whisper-small"
+            small_path = Path(small_rel)
+            small_path = small_path if small_path.is_absolute() else PROJECT_ROOT / small_path
+            if small_path.exists() and (
+                str(model).endswith(".en")
+                or str(model).rstrip("/").endswith("faster-whisper-base")
+            ):
+                model = small_rel
         if str(model).endswith(".en"):
             alt = str(model)[:-3]  # drop trailing '.en' -> base / small
             alt_path = Path(alt)

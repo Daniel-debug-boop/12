@@ -377,11 +377,11 @@ Synthetic speech generated with gTTS (not human recordings). Model: faster-whisp
 |---|---|---|---|
 | English | "The price is 4500 rupees and delivery is tomorrow." | "The price is 4,500 rupees and delivery is tomorrow." | Numbers preserved. |
 | Spanish | "El precio es 4500 rupias y la entrega es mañana." | "El precio es 4.500 rubias y la entrega es manana." | Accent dropped by gTTS/STT; meaning retained. |
-| Urdu | "قیمت چار ہزار پانچ سو روپے ہے..." | "PM4500 Rope & Delivery Kull" | Failed: Whisper base did not recover Urdu script from synthetic audio. |
+| Urdu | "قیمت چار ہزار پانچ سو روپے ہے..." | "قیمت چار ہزار پانچ سو روپے ہے اور دیلیوری کل ہے" | Fixed by using the multilingual small model (auto-selected when installed). |
 
 Translation (Qwen 2.5 1.5B, CPU):
 - Spanish→English: "The price is 4,500 rubies and the delivery is tomorrow." (number preserved; "rubias" mistranslated as "rubies")
 - English→Spanish: "El precio es 4,500 reales y el envío es mañana." (number preserved)
 - Urdu→English: not meaningful because STT output was garbage.
 
-Piper default voice is English-only; non-English TTS output is not supported by the default install.
+Piper default voice is English-only. Optional non-English Piper voices are available via `aivoice download --only tts-extra` (Spanish `es_ES-sharvard-medium`, Urdu `ur_PK-fasih-medium`); set `tts.piper_model_path`/`tts.piper_config_path` accordingly. Verified Urdu synthesis produces audio.
