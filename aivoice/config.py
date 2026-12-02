@@ -623,7 +623,7 @@ def _probe_gpu_backends(*, refresh: bool = False) -> dict[str, bool]:
 # These are the minimum VRAM needed to offload a layer; actual runtime may
 # require a little more for context + KV-cache.
 KNOWN_MODEL_FOOTPRINTS: dict[str, int] = {
-    "gemma-3-1b-it-Q4_K_M": 806 * 1024 * 1024,  # 806 MB
+    "qwen-2.5-1.5b-instruct-q4_k_m": 1117 * 1024 * 1024,  # ~1.1 GB
     "kokoro-v1.0": 354 * 1024 * 1024,  # 354 MB
     "faster-whisper-tiny": 140 * 1024 * 1024,  # ~140 MB
     "faster-whisper-base.en": 140 * 1024 * 1024,  # ~140 MB (base.en model.bin)
@@ -635,7 +635,7 @@ def headroom_budget(
     free_vram_mb: int,
     free_ram_mb: int,
     *,
-    gemma_1b_q4km: bool = False,
+    qwen_1_5b: bool = False,
     kokoro_82m: bool = False,
     whispertiny: bool = False,
 ) -> int:
@@ -657,8 +657,8 @@ def headroom_budget(
     total_mb = max(0, int(free_vram_mb) + int(free_ram_mb))
     budget = total_mb
     # Subtract footprints that the user indicated they want to offload.
-    if gemma_1b_q4km:
-        budget -= KNOWN_MODEL_FOOTPRINTS["gemma-3-1b-it-Q4_K_M"] // (1024 * 1024)
+    if qwen_1_5b:
+        budget -= KNOWN_MODEL_FOOTPRINTS["qwen-2.5-1.5b-instruct-q4_k_m"] // (1024 * 1024)
     if kokoro_82m:
         budget -= KNOWN_MODEL_FOOTPRINTS["kokoro-v1.0"] // (1024 * 1024)
     if whispertiny:
@@ -746,21 +746,17 @@ def suggest_llm_backend(
     free_vram_mb: int | None = None,
     free_ram_mb: int | None = None,
     force_cpu: bool = False,
-    accept_terms: bool = False,
 ) -> str:
-    """Suggest the best LLM backend given available hardware and licence state.
+    """Suggest the best LLM backend given available hardware.
 
     The decision order is:
 
     1. If ``force_cpu`` is true → return ``"cpu"`` unconditionally.
-    2. If ``accept_terms`` is false → return ``"cpu"``.  The default LLM is
-       Gemma 3, whose weights may only be loaded after an explicit Terms of Use
-       acceptance; without it no backend may load the model.
-    3. Probe installed backends (CUDA > ROCm > Vulkan > Metal > OCI).  OCI ranks
+    2. Probe installed backends (CUDA > ROCm > Vulkan > Metal > OCI).  OCI ranks
        last: it is remote, so every token carries network latency.
-    4. Compare the effective headroom against the model footprints (Gemma 3 1B
-       Q4_K_M = 806 MB, Kokoro-82M = 354 MB, faster-whisper-tiny = 140 MB).
-    5. Return the fastest installed backend when headroom covers at least Kokoro
+    3. Compare the effective headroom against the model footprints (Qwen 2.5 1.5B
+       Q4_K_M = ~1.1 GB, Kokoro-82M = 354 MB, faster-whisper-tiny = 140 MB).
+    4. Return the fastest installed backend when headroom covers at least Kokoro
        (the smallest stage that can usefully be offloaded), else ``"cpu"``.
 
     Note that this is a *feasibility* answer, not a measurement: it cannot know
@@ -777,22 +773,18 @@ def suggest_llm_backend(
     if force_cpu:
         return "cpu"
 
-    # 2. licence gate: Gemma 3 requires explicit acceptance of its Terms of Use
-    if not accept_terms:
-        return "cpu"
-
-    # 3. probe backends (cached after the first call)
+    # 2. probe backends (cached after the first call)
     backends = _probe_gpu_backends()
     available = [b for b in BACKEND_ORDER if backends.get(b, False)]
     if not available:
         return "cpu"
 
-    # 4. compute headroom
+    # 3. compute headroom
     vram = free_vram_mb if free_vram_mb is not None else _free_vram_mb()
     ram = free_ram_mb if free_ram_mb is not None else _free_ram_mb()
-    budget = headroom_budget(vram, ram, gemma_1b_q4km=True, kokoro_82m=True, whispertiny=True)
+    budget = headroom_budget(vram, ram, qwen_1_5b=True, kokoro_82m=True, whispertiny=True)
 
-    # 5. Kokoro is the floor: below its footprint nothing offloads usefully.
+    # 4. Kokoro is the floor: below its footprint nothing offloads usefully.
     if budget < KNOWN_MODEL_FOOTPRINTS["kokoro-v1.0"] // (1024 * 1024):
         return "cpu"
     return available[0]

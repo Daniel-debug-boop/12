@@ -152,11 +152,6 @@ def build_parser() -> argparse.ArgumentParser:
     dl.add_argument("--tier", default=None, choices=["entry_cpu", "mid_tier", "gpu_ultra"], help="hardware tier (auto-detected if omitted)")
     dl.add_argument("--force", action="store_true")
     dl.add_argument("--verify", action="store_true")
-    dl.add_argument(
-        "--accept-model-terms",
-        action="store_true",
-        help="record that you accept the Gemma Terms of Use before downloading the LLM weights",
-    )
 
     sub.add_parser("config", parents=[common], help="print the effective configuration")
     g = sub.add_parser("glossary", parents=[common], help="inspect the glossary")
@@ -576,7 +571,6 @@ def cmd_download(args) -> int:
             only=args.only,
             force=args.force,
             verify=args.verify,
-            accepted_terms=getattr(args, "accept_model_terms", False),
             tier=getattr(args, "tier", None),
         )
     except AIVoiceError as exc:
@@ -1326,7 +1320,7 @@ def cmd_doctor(args) -> int:
     else:
         # No GPU installed: suggest_llm_backend() reads VRAM/RAM itself and
         # returns "cpu" unless a backend is installed *and* the headroom fits.
-        backend_label = suggest_llm_backend(accept_terms=True).upper()
+        backend_label = suggest_llm_backend().upper()
 
     rows.append(
         _check(

@@ -180,25 +180,13 @@ def test_oci_can_be_disabled(tmp_path: Path, monkeypatch):
     assert config_mod._probe_gpu_backends(refresh=True)["oci"] is False
 
 
-def test_suggest_backend_gates_on_terms(monkeypatch):
-    """Without recorded Gemma Terms acceptance no backend may load the model."""
-    monkeypatch.setattr(config_mod, "_BACKENDS", {"oci": True})
-    assert config_mod.suggest_llm_backend(free_vram_mb=0, free_ram_mb=16000) == "cpu"
-    assert (
-        config_mod.suggest_llm_backend(
-            free_vram_mb=0, free_ram_mb=16000, accept_terms=True
-        )
-        == "oci"
-    )
-
-
 def test_suggest_backend_prefers_local_gpu_over_oci(monkeypatch):
     monkeypatch.setattr(
         config_mod, "_BACKENDS", {"cuda": True, "oci": True, "metal": False}
     )
     assert (
         config_mod.suggest_llm_backend(
-            free_vram_mb=0, free_ram_mb=16000, accept_terms=True
+            free_vram_mb=0, free_ram_mb=16000
         )
         == "cuda"
     )
@@ -208,16 +196,16 @@ def test_suggest_backend_returns_cpu_without_headroom(monkeypatch):
     monkeypatch.setattr(config_mod, "_BACKENDS", {"cuda": True})
     assert (
         config_mod.suggest_llm_backend(
-            free_vram_mb=0, free_ram_mb=10, accept_terms=True
+            free_vram_mb=0, free_ram_mb=10
         )
         == "cpu"
     )
 
 
 def test_headroom_subtracts_footprints_and_buffer():
-    # 3686 MB pool - (806 + 354 + 140) MB of models - 256 MB safety buffer.
-    assert config_mod.headroom_budget(2662, 1024, gemma_1b_q4km=True,
-                                      kokoro_82m=True, whispertiny=True) == 2130
+    # 3686 MB pool - (1117 + 354 + 140) MB of models - 256 MB safety buffer.
+    assert config_mod.headroom_budget(2662, 1024, qwen_1_5b=True,
+                                      kokoro_82m=True, whispertiny=True) == 1819
     # The budget grows with the machine instead of being capped at 2662 MB.
     assert config_mod.headroom_budget(8000, 8000) == 16000 - 256
 

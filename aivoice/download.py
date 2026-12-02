@@ -25,17 +25,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .config import PROJECT_ROOT
-from .errors import AIVoiceError, ModelMissingError
+from .errors import ModelMissingError
 
 MODELS_DIR = PROJECT_ROOT / "models"
 MANIFEST = MODELS_DIR / "manifest.json"
 
-# The Gemma weights are governed by the Gemma Terms of Use, not by this
-# project's MIT licence. Fetching them is therefore a separate, recorded
-# acknowledgment: an enterprise buyer asks who accepted those terms.
-GEMMA_TERMS_URL = "https://ai.google.dev/gemma/terms"
-TERMS_ACK_VERSION = "1.0"
-TERMS_GROUPS: frozenset[str] = frozenset()  # all default models are MIT/Apache-2.0 (ungated)
+# All shipped model weights are MIT/Apache-2.0 (or CC0 for Piper); no separate
+# terms acknowledgment is required.
 _HF = "https://huggingface.co"
 _KOKORO = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1"
 _CHUNK = 1 << 20
@@ -145,66 +141,6 @@ ARTIFACTS: tuple[Artifact, ...] = (
              "piper/en_US-joe-medium.onnx.json", 6284,
              "9b91a652090ffa8a49e36569afa9acc8ead2b3a22a950e8e6ca11914f3e85d56"),
 )
-
-
-class ModelTermsError(AIVoiceError):
-    """The model's own terms have not been accepted yet."""
-
-
-def _data_base(root: str | Path | None = None) -> Path:
-    return Path(root).expanduser() if root else PROJECT_ROOT
-
-
-def terms_ack_path(root: str | Path | None = None) -> Path:
-    return _data_base(root) / "licenses" / "model-terms.json"
-
-
-def terms_accepted(root: str | Path | None = None) -> bool:
-    """True when this exact acknowledgment text version was accepted."""
-    path = terms_ack_path(root)
-    if not path.exists():
-        return False
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    return str(data.get("version")) == TERMS_ACK_VERSION and bool(data.get("accepted_at"))
-
-
-def record_terms_acceptance(
-    *, root: str | Path | None = None, accepted_by: str | None = None
-) -> Path:
-    """Record the acknowledgment atomically; returns the file that proves it."""
-    path = terms_ack_path(root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "version": TERMS_ACK_VERSION,
-        "terms_url": GEMMA_TERMS_URL,
-        "accepted_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "accepted_by": accepted_by or os.environ.get("USER") or "unknown",
-        "ack": (
-            "I accept the Gemma Terms of Use for the Gemma weights this tool "
-            "downloads, and I will flow their use restrictions into my own "
-            "end-user agreement."
-        ),
-    }
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
-    return path
-
-
-def require_terms(group: str, *, root: str | Path | None = None) -> None:
-    """Refuse to fetch weights whose terms have not been accepted."""
-    if group not in TERMS_GROUPS or terms_accepted(root):
-        return
-    raise ModelTermsError(
-        "the LLM weights are governed by the Gemma Terms of Use, not MIT, and have not been accepted",
-        hint=(
-            f"read {GEMMA_TERMS_URL}, then re-run `aivoice download --accept-model-terms` "
-            "(or download the other groups one at a time with --only stt|vad|tts)"
-        ),
-    )
 
 
 def _human(n: float) -> str:
@@ -348,7 +284,6 @@ def download_all(
     only: str | None = None,
     force: bool = False,
     verify: bool = False,
-    accepted_terms: bool = False,
     root: str | Path | None = None,
     tier: str | None = None,
     progress_cb=None,
@@ -367,10 +302,6 @@ def download_all(
         if (a.group == only or (only is None and a.group in ("stt", "vad", "llm", "tts", "kokoro")))
         and (only is not None or (a.tiers is None or tier in a.tiers))
     ]
-    for group in {a.group for a in selected} & TERMS_GROUPS:
-        if accepted_terms and not terms_accepted(root):
-            record_terms_acceptance(root=root)
-        require_terms(group, root=root)
     if not selected:
         raise ModelMissingError(
             f"unknown group {only!r}", hint="choose stt|vad|llm|tts|kokoro"
@@ -446,15 +377,9 @@ def disk_free_gb() -> float:
 
 __all__ = [
     "ARTIFACTS",
-    "GEMMA_TERMS_URL",
     "MODELS_DIR",
-    "ModelTermsError",
     "download_all",
     "download_one",
     "models_present",
-    "record_terms_acceptance",
-    "require_terms",
-    "terms_accepted",
-    "terms_ack_path",
     "verify_models",
 ]

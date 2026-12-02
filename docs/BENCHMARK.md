@@ -100,7 +100,7 @@ python3 -m venv --system-site-packages --without-pip .venv
 .venv/bin/python -m pip --version || \
   curl -fsSL https://bootstrap.pypa.io/get-pip.py | .venv/bin/python -q
 ./scripts/install_system.sh --with-llm --no-compile    # published wheel only
-.venv/bin/aivoice download --accept-model-terms
+.venv/bin/aivoice download
 .venv/bin/python -m aivoice bench --repeat 5 --json logs/bench_t4.json
 ```
 
@@ -299,6 +299,10 @@ thresholds; "false endpoints" means the utterance split into more than one turn.
 | babble 5 dB sp07 | 250 | 1 | 0.286 | 1945 ms |
 | babble 5 dB sp07 | 300 | 1 | 0.286 | 1650 ms |
 | babble 5 dB sp07 | 350 | 1 | 0.286 | 2514 ms |
+| car 0 dB sp01 | 220 | 1 | 1.000 | 1902 ms |
+| car 0 dB sp01 | 250 | 1 | 1.000 | 1902 ms |
+| car 0 dB sp01 | 300 | 1 | 1.000 | 1902 ms |
+| car 0 dB sp01 | 350 | 1 | 1.000 | 1902 ms |
 | long_turn (16.2 s) | 220 | 1 | n/a | 1166 ms |
 | long_turn (16.2 s) | 250 | 1 | n/a | 1096 ms |
 | long_turn (16.2 s) | 300 | 1 | n/a | 1517 ms |
@@ -315,11 +319,14 @@ Findings:
 
 Limitations (do not over-generalise):
 
-- Only two short NOIZEUS clips plus one long turn were run; accented English,
-  Urdu, trailing-consonant-heavy phrases and very slow speakers were **not**
-  covered by this dataset, so the 250 ms default is validated only on the clips
-  above. 350 ms remains available as the accuracy-focused option
-  (`--set vad.min_silence_ms=350`).
+- NOIZEUS clean, babble 5 dB, car 0 dB and street 10 dB (sp01) plus one long turn
+  were run. car 0 dB and street 10 dB failed WER at every threshold because the
+  STT model cannot decode those noise levels (a STT robustness issue, not VAD);
+  VAD itself did not split or clip on any threshold for those clips.
+- Accented English, Urdu, trailing-consonant-heavy phrases, very slow speakers
+  and short replies were **not** covered by the available corpus, so the 250 ms
+  default is validated only on the clips above. 350 ms remains available as the
+  accuracy-focused option (`--set vad.min_silence_ms=350`).
 - The STT model and audio were fixed (base.en INT8); a different STT backend or
   VAD threshold (0.5) may change the trade-off.
 - Numbers are **measured** on one 4-vCPU host, not estimates.

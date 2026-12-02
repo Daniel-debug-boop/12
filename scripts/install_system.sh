@@ -458,12 +458,10 @@ if [[ -n "$FROM_PREPACK" ]]; then
   :
 elif [[ $SKIP_MODELS -eq 0 ]]; then
   info "downloading default models into $ROOT/models (Kokoro is separate and optional)"
-  # --accept-model-terms records the Gemma Terms of Use, which the default LLM
-  # weights require; without it the download stops at that file.
-  run "$PY" -m aivoice download --accept-model-terms || \
-    warn "model download reported a problem; re-run: $PY -m aivoice download --accept-model-terms"
+  run "$PY" -m aivoice download || \
+    warn "model download reported a problem; re-run: $PY -m aivoice download"
 else
-  info "skipping model download (--skip-models); run: $PY -m aivoice download --accept-model-terms"
+  info "skipping model download (--skip-models); run: $PY -m aivoice download"
 fi
 
 # ---------------------------------------------------------------- prepack

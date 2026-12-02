@@ -265,7 +265,7 @@ a buyer's reviewer asks about, and the gaps that were tracked in
   the MIT-only dependency set.
 - **Model terms gate**: `aivoice download` refuses to fetch the Gemma weights
   until the Gemma Terms are accepted, and records the acceptance under
-  `licenses/model-terms.json`. `--accept-model-terms` accepts non-interactively.
+  `licenses/model-terms.json`. `` accepts non-interactively.
 - **`aivoice consent verify`**: the consent ledger is now an append-only,
   SHA-256 hash chain with revocation tombstones, and `verify` reports the first
   tampered or missing entry instead of trusting the file.

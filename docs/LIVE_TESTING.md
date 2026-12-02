@@ -26,7 +26,7 @@ Still unverified here, and why:
   installation is the source installer and the container image.
 
 A first-run install without the Gemma weights will report the LLM backend as
-failed. That is expected: run `aivoice download --accept-model-terms` for it, or
+failed. That is expected: run `aivoice download` for it, or
 `aivoice setup --non-interactive --skip-llm` to configure a fast-call-only
 install.
 

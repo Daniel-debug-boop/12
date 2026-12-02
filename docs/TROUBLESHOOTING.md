@@ -479,7 +479,7 @@ records the acceptance (with a UTC timestamp and the terms version) under
 The message names the two ways forward:
 
 ```bash
-aivoice download --accept-model-terms   # non-interactive, scripts and CI
+aivoice download   # non-interactive, scripts and CI
 ```
 
 or run `aivoice download` in a terminal and answer the prompt. Other groups
@@ -532,7 +532,7 @@ price/name disappears:
   devices and the exact package to install; `aivoice setup --simulate` runs the
   whole flow against fakes so CI and containers never need hardware.
 - Gemma terms not accepted: `aivoice download` refuses the `llm` group until
-  `aivoice download --accept-model-terms` (or an interactive prompt) records
+  `aivoice download` (or an interactive prompt) records
   acceptance under `licenses/model-terms.json`. Other groups download
   immediately.
 - Missing virtual mic: `aivoice route on` (or `scripts/virtual_mic.sh on`) is

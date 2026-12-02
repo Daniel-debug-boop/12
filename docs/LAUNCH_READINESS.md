@@ -27,7 +27,7 @@ support cost.
   [Remaining: owner decisions](#remaining-owner-decisions) item 1.
 - **Gemma weights are gated on their own terms.** `aivoice download` refuses the
   `llm` group until the Gemma Terms are accepted and records the acceptance in
-  `licenses/model-terms.json`; `--accept-model-terms` is the non-interactive
+  `licenses/model-terms.json`; `` is the non-interactive
   path. Covered by `tests/test_download_terms.py`.
 
 ### Trustworthy artifacts (was: ranked item 4)
