@@ -127,10 +127,16 @@ def test_prebuilt_filter_accepts_abi_agnostic_cuda_wheels(tmp_path: Path) -> Non
     html = (
         '<a href="whl/cu121/llama-cpp-python/llama_cpp_python-0.3.35-'
         'py3-none-manylinux_2_35_x86_64.whl">x</a>'
+        '<a href="whl/cu121/llama-cpp-python/llama_cpp_python-0.3.37-'
+        'py3-none-manylinux_2_35_x86_64.whl">x</a>'
     )
     ok, out = _run_prebuilt_filter(tmp_path, html)
     assert ok, "the published CUDA wheel was rejected"
-    assert out.endswith("llama_cpp_python-0.3.35-py3-none-manylinux_2_35_x86_64.whl")
+    # Newest first, so a 404 on the newest listed wheel still has a fallback.
+    assert out.splitlines() == [
+        "https://index/whl/cu121/llama-cpp-python/llama_cpp_python-0.3.37-py3-none-manylinux_2_35_x86_64.whl",
+        "https://index/whl/cu121/llama-cpp-python/llama_cpp_python-0.3.35-py3-none-manylinux_2_35_x86_64.whl",
+    ]
 
 
 def test_prebuilt_filter_still_rejects_musl_for_glibc(tmp_path: Path) -> None:

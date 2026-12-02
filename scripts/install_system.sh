@@ -264,8 +264,11 @@ for match in re.finditer(r"llama_cpp_python-([0-9]+\.[0-9]+\.[0-9]+)-[^\"<\s]+\.
 if not wheels:
     raise SystemExit(1)
 
-_, best = max(wheels)
-print(f"{index}/llama-cpp-python/{best}")
+# The newest filename in the index is not always downloadable: 0.3.37 is listed
+# but its asset returns HTTP 404.  Print the candidates newest-first so the
+# installer can fall through until one of them actually installs.
+for _, name in sorted(wheels, reverse=True)[:5]:
+    print(f"{index}/llama-cpp-python/{name}")
 PY
 }
 
@@ -350,13 +353,18 @@ install_llm() {
   fi
 
   # 2. A prebuilt wheel from the official index: seconds instead of minutes.
-  local url
-  if [[ $LLM_FROM_SOURCE -eq 0 ]] && url="$(find_prebuilt_wheel)"; then
-    info "installing prebuilt wheel: $(basename "$url")"
-    if run "$PIP" install -q "$url" && verify_llm; then
-      return 0
-    fi
-    warn "prebuilt wheel does not run on this host ($PLATFORM/$ARCH, $LIBC)"
+  local url urls
+  if [[ $LLM_FROM_SOURCE -eq 0 ]] && urls="$(find_prebuilt_wheel)"; then
+    # Newest first, skipping any listed wheel whose asset is missing.
+    while read -r url; do
+      [[ -n "$url" ]] || continue
+      info "installing prebuilt wheel: $(basename "$url")"
+      if run "$PIP" install -q "$url" && verify_llm; then
+        return 0
+      fi
+      warn "$(basename "$url") is not installable here; trying the next wheel"
+    done <<< "$urls"
+    warn "no published wheel runs on this host ($PLATFORM/$ARCH, $LIBC)"
   elif [[ $LLM_FROM_SOURCE -eq 0 ]]; then
     info "no compatible prebuilt wheel for $PLATFORM/$ARCH ($LIBC, $PYTAG)"
   fi

@@ -54,7 +54,10 @@ stt:
 
 llm:
   enabled: true
-  model_path: models/google_gemma-3-1b-it-Q4_K_M.gguf
+  # Matches the artifact `aivoice download` fetches for this tier: the Gemma
+  # weights need a Hugging Face token, the Qwen ones do not, and a default that
+  # no download provides leaves the rewrite stage dead on a fresh install.
+  model_path: models/qwen2.5-1.5b-instruct-q4_k_m.gguf
   n_ctx: 512                  # tight context: enough for prompt + 32-token reply
   n_batch: 64
   n_threads: 2                # 2 cores: more threads only slows Gemma down

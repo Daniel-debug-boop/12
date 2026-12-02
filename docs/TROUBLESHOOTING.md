@@ -193,15 +193,15 @@ or download manually:
 
 ```bash
 wget --no-check-certificate \
-  https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q4_K_M.gguf \
-  -O models/google_gemma-3-1b-it-Q4_K_M.gguf
+  https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf \
+  -O models/qwen2.5-1.5b-instruct-q4_k_m.gguf
 wget \
   https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.onnx \
   -O models/kokoro-v1.0.onnx
 wget \
   https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin \
   -O models/voices-v1.0.bin
-sha256sum models/google_gemma-3-1b-it-Q4_K_M.gguf \
+sha256sum models/qwen2.5-1.5b-instruct-q4_k_m.gguf \
   models/kokoro-v1.0.onnx \
   models/voices-v1.0.bin
 ```
@@ -209,7 +209,7 @@ sha256sum models/google_gemma-3-1b-it-Q4_K_M.gguf \
 The expected hashes:
 
 ```
-Google Gemma:    12bf0fff8815d5f73a3c9b586bd8fee8e7b248c935de70dec367679873d0f29d
+Qwen 2.5 1.5B:   6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e
 Kokoro ONNX:     beb0d1848dee9a49da392cc3df26958d46cfa35d321edf434f52949153f0df3a
 Voices:          bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d
 ```
