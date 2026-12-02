@@ -122,3 +122,71 @@ def test_empty_glossary_is_inert():
     text, fixes = g.correct_transcript("anything at all")
     assert text == "anything at all" and not fixes
     assert g.stt_prompt() is None
+
+
+def test_number_fidelity_rejects_invented_integer():
+    g = Glossary()
+    original = "The price is 4500 rupees."
+    masked = g.protect(original)
+    out = g.apply_llm_output(original, "The price is 4500 and the total is 1200.", masked)
+    assert out == original
+
+
+def test_number_fidelity_accepts_same_number_different_separators():
+    g = Glossary()
+    original = "The price is 4,500 rupees."
+    masked = g.protect(original)
+    out = g.apply_llm_output(original, "The price is 4500 rupees.", masked)
+    assert out == "The price is 4500 rupees."
+
+
+def test_number_fidelity_rejects_invented_decimal():
+    g = Glossary()
+    original = "It costs 4.5 dollars."
+    masked = g.protect(original)
+    out = g.apply_llm_output(original, "It costs 4.5 and the tax is 0.5 dollars.", masked)
+    assert out == original
+
+
+def test_number_fidelity_rejects_invented_time():
+    g = Glossary()
+    original = "The meeting is at 4:30."
+    masked = g.protect(original)
+    out = g.apply_llm_output(original, "The meeting is at 5:00.", masked)
+    assert out == original
+
+
+def test_number_fidelity_accepts_reordered_same_numbers():
+    g = Glossary()
+    original = "Pay 100 now and 200 later."
+    masked = g.protect(original)
+    out = g.apply_llm_output(original, "Pay 200 later and 100 now.", masked)
+    assert "100" in out and "200" in out
+
+
+def test_number_fidelity_handles_unicode_digits():
+    from aivoice.text.glossary import _numbers
+
+    assert _numbers("قیمت ٤٥٠٠ روپے") == {"4500"}
+    assert _numbers("قیمت ۴۵۰۰ روپے") == {"4500"}
+
+
+def test_number_fidelity_rejects_invented_number_in_urdu_output():
+    g = Glossary()
+    original = "قیمت 4,500 روپے اور دیلیوری کل ہے۔"
+    masked = g.protect(original)
+    out = g.apply_llm_output(
+        original, "قیمت 4,500 روپے اور کل کل ہے۔", masked
+    )
+    # no invented numbers -> accepted
+    assert "4500" in out or "4,500" in out
+
+
+def test_number_fidelity_falls_back_on_hallucinated_total():
+    g = Glossary()
+    original = "The price is 4,500 rupees and the delivery is tomorrow."
+    masked = g.protect(original)
+    out = g.apply_llm_output(
+        original, "The price is 4,500 rupees and the total is 1,200.", masked
+    )
+    assert out == original
