@@ -61,7 +61,7 @@ llm:
   model_path: models/qwen2.5-1.5b-instruct-q4_k_m.gguf
   n_ctx: 512                  # tight context: enough for prompt + 32-token reply
   n_batch: 256
-  n_threads: 2                # 2 cores: more threads only slows Gemma down
+  n_threads: 2
   max_tokens: 32
   temperature: 0.0
   top_p: 0.9

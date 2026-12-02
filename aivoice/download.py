@@ -1,7 +1,7 @@
 """Resumable, checksum-verified model downloader.
 
 Full footprint including optional Kokoro: ~1.6 GB
-    Gemma 3 1B Q4_K_M      806 MB
+    Qwen 2.5 1.5B Q4_K_M  1.1 GB  (default LLM, ungated, Apache-2.0)
     Piper voice + config    63 MB  (default, ~10x faster on CPU)
     Whisper base.en       151 MB  (default STT; better noisy accuracy)
     Whisper tiny           78 MB  (kept as a low-power fallback)
