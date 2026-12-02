@@ -14,6 +14,7 @@ import numpy as np
 
 from ..config import PROJECT_ROOT, SttConfig
 from ..errors import ModelMissingError, StageError
+from ..gpu_libs import ensure_cuda_libraries
 
 log = logging.getLogger(__name__)
 
@@ -80,6 +81,25 @@ def _cuda_devices() -> int:
     return 0
 
 
+_CUDA_RUNTIME_HINTS: tuple[str, ...] = (
+    "libcublas",
+    "libcudart",
+    "libcudnn",
+    "libnvrtc",
+    "cuda driver",
+    "no cuda",
+    "cuda error",
+    "cannot be loaded",
+    "failed to load",
+)
+
+
+def _is_cuda_runtime_error(exc: BaseException) -> bool:
+    """True when the CUDA runtime failed to load (not an audio/decode problem)."""
+    text = str(exc).lower()
+    return any(hint in text for hint in _CUDA_RUNTIME_HINTS)
+
+
 def resolve_runtime(device: str, compute_type: str) -> tuple[str, str]:
     """Resolve ``auto`` device/compute type against the installed GPU.
 
@@ -102,6 +122,11 @@ class Transcriber:
         self.cfg = cfg
         self.glossary_prompt = glossary_prompt
         self._model: Any = None
+        # What the loaded model actually runs on: ``auto`` may resolve to CUDA
+        # and then fall back after the runtime fails to load.
+        self._device: str = "cpu"
+        self._compute_type: str = "int8"
+        self._force_cpu: bool = False
 
     def _resolve_model(self) -> str:
         # Multilingual auto-fallback: base.en is English-only. If a non-English
@@ -148,16 +173,47 @@ class Transcriber:
             raise StageError("faster-whisper is not installed", hint="pip install -r requirements.txt") from exc
         model_path = self._resolve_model()
         threads = self.cfg.cpu_threads or max(1, (os.cpu_count() or 4))
-        device, compute_type = resolve_runtime(self.cfg.device, self.cfg.compute_type)
+        if self._force_cpu:
+            device, compute_type = "cpu", "int8"
+        else:
+            device, compute_type = resolve_runtime(self.cfg.device, self.cfg.compute_type)
+        if device == "cuda":
+            dirs = ensure_cuda_libraries()
+            if dirs:
+                log.debug("STT: CUDA libraries preloaded from %s", ", ".join(dirs))
         t0 = time.perf_counter()
-        self._model = WhisperModel(
-            model_path,
-            device=device,
-            compute_type=compute_type,
-            cpu_threads=threads,
-            num_workers=1,
-        )
+        try:
+            self._model = WhisperModel(
+                model_path,
+                device=device,
+                compute_type=compute_type,
+                cpu_threads=threads,
+                num_workers=1,
+            )
+        except (RuntimeError, OSError, ValueError) as exc:
+            # `auto` chose CUDA because ctranslate2 saw a device, but the runtime
+            # can still fail to load (a venv without libcublas, a driver
+            # mismatch).  The call must go through, so retry on the CPU once.
+            if device != "cuda" or not _is_cuda_runtime_error(exc):
+                raise StageError(f"could not load STT model: {exc}") from exc
+            log.warning("STT: CUDA runtime unavailable (%s); retrying on CPU/int8", exc)
+            self._force_cpu = True
+            device, compute_type = "cpu", "int8"
+            self._model = WhisperModel(
+                model_path,
+                device=device,
+                compute_type=compute_type,
+                cpu_threads=threads,
+                num_workers=1,
+            )
+        self._device, self._compute_type = device, compute_type
         log.info("STT loaded: %s (%s/%s, %d threads) in %.0f ms", Path(model_path).name, device, compute_type, threads, (time.perf_counter() - t0) * 1000)
+
+    def _fall_back_to_cpu(self) -> None:
+        """Rebuild the model on the CPU after its CUDA runtime failed to load."""
+        self._force_cpu = True
+        self._model = None
+        self.load()
 
     def warmup(self) -> None:
         self.load()
@@ -188,22 +244,23 @@ class Transcriber:
             temperature: Any = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
         else:
             temperature = 0.0
-        try:
-            segments, info = self._model.transcribe(
-                x,
-                language=lang,
-                beam_size=max(1, self.cfg.beam_size),
-                best_of=1,
-                temperature=temperature,
-                vad_filter=self.cfg.vad_filter,
-                condition_on_previous_text=self.cfg.condition_on_previous_text,
-                without_timestamps=True,
-                initial_prompt=init_prompt,
-                no_speech_threshold=self.cfg.no_speech_threshold,
-                compression_ratio_threshold=self.cfg.compression_ratio_threshold,
-                log_prob_threshold=self.cfg.log_prob_threshold,
-                prompt_reset_on_temperature=0.5,
-            )
+        decode = {
+            "language": lang,
+            "beam_size": max(1, self.cfg.beam_size),
+            "best_of": 1,
+            "temperature": temperature,
+            "vad_filter": self.cfg.vad_filter,
+            "condition_on_previous_text": self.cfg.condition_on_previous_text,
+            "without_timestamps": True,
+            "initial_prompt": init_prompt,
+            "no_speech_threshold": self.cfg.no_speech_threshold,
+            "compression_ratio_threshold": self.cfg.compression_ratio_threshold,
+            "log_prob_threshold": self.cfg.log_prob_threshold,
+            "prompt_reset_on_temperature": 0.5,
+        }
+
+        def _decode() -> tuple[list[str], list[float], Any]:
+            segments, info = self._model.transcribe(x, **decode)
             parts: list[str] = []
             logprobs: list[float] = []
             for seg in segments:
@@ -211,8 +268,22 @@ class Transcriber:
                     parts.append(seg.text)
                 if getattr(seg, "avg_logprob", None) is not None:
                     logprobs.append(float(seg.avg_logprob))
+            return parts, logprobs, info
+
+        try:
+            parts, logprobs, info = _decode()
         except Exception as exc:
-            raise StageError(f"transcription failed: {exc}") from exc
+            # ctranslate2 loads its CUDA libraries lazily, so the first decode is
+            # where a venv without libcublas fails.  Rebuild on the CPU and retry
+            # rather than dropping the turn.
+            if self._device != "cuda" or not _is_cuda_runtime_error(exc):
+                raise StageError(f"transcription failed: {exc}") from exc
+            log.warning("STT: CUDA decode failed (%s); reloading on CPU/int8", exc)
+            self._fall_back_to_cpu()
+            try:
+                parts, logprobs, info = _decode()
+            except Exception as retry_exc:
+                raise StageError(f"transcription failed: {retry_exc}") from retry_exc
         latency = (time.perf_counter() - t0) * 1000
         text = clean_transcript(" ".join(parts))
         avg_lp = float(np.mean(logprobs)) if logprobs else 0.0

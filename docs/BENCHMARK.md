@@ -38,6 +38,55 @@ Input audio for the run: 8.45 s (two synthesized sentences), 16 kHz.
 **Bottleneck (p95): the LLM**, not TTS. Before this change TTS was ~3.4–4.3 s
 per clause; it is now ~0.4 s.
 
+## GPU: Tesla T4 (Colab) — measured
+
+Measured on **NVIDIA Tesla T4 (15 GB), CUDA 12, Python 3.12** with
+`stt.device: auto` resolving through ctranslate2 to `cuda/float16`. The run is
+10.07 s of synthesized speech and the JSON is `logs/bench_t4.json`.
+
+| Stage | n | p50 | p95 | max |
+|-------|---|-----|-----|-----|
+| Denoise | 5 | 1.3 ms | 1.4 ms | 1.5 ms |
+| STT (10.07 s audio) | 5 | 173 ms | 182 ms | 184 ms |
+| TTS (one clause) | 5 | 398 ms | 574 ms | 574 ms |
+| Fast-skip guard | 2000 | 0.02 ms | 0.02 ms | — |
+| Clause chunker | 500 | 0.04 ms | 0.04 ms | — |
+
+STT runs at **58.2x real time** here (173 ms for 10.07 s of audio) versus
+**6.4x** (1489 ms, tiny int8, 2 vCPU) on the CPU table above — roughly 8.6x
+faster on the same clip, which is what shows the GPU is doing the decode.
+Denoise, Piper and the guard/chunker are CPU stages and stay in the same range
+as the CPU run; **TTS is the p95 bottleneck** on this box.
+
+`llm n_gpu_layers(auto)` reports **-1** (every layer offloads) and
+`gpu backends` reports `cuda: True`. The LLM row is nevertheless **absent from
+this table**: no llama.cpp **CUDA** wheel is downloadable for glibc Linux today
+— the `cu121` index lists `0.3.37` and `0.3.35`, and both return HTTP 404, so
+`install_system.sh --with-llm --no-compile` stops with that reason instead of
+starting a 5-20 minute source build. Publish the wheel once with
+`.github/workflows/llm-wheel.yml` and the LLM stage joins the same run.
+
+### Run steps (Colab, T4)
+
+```bash
+git clone -q --depth 1 -b main https://github.com/Daniel-debug-boop/KlangPipe.git
+cd KlangPipe
+# --system-site-packages inherits Colab's CUDA torch; --without-pip dodges
+# ensurepip, which fails before apt has installed python3-venv.
+python3 -m venv --system-site-packages --without-pip .venv
+.venv/bin/python -m pip --version || \
+  curl -fsSL https://bootstrap.pypa.io/get-pip.py | .venv/bin/python -q
+./scripts/install_system.sh --with-llm --no-compile    # published wheel only
+.venv/bin/aivoice download --accept-model-terms
+.venv/bin/python -m aivoice bench --repeat 5 --json logs/bench_t4.json
+```
+
+`aivoice` locates torch's bundled `nvidia/*/lib` directories itself
+(`aivoice/gpu_libs.py`) and preloads them, so no `LD_LIBRARY_PATH` export is
+needed in a venv. If the CUDA runtime still cannot load, the STT stage logs a
+warning and rebuilds on CPU/INT8 for that turn instead of failing it, so a GPU
+box degrades to CPU rather than dropping the call.
+
 ## TTS backend A/B (same 4.16 s sentence, 2 threads)
 
 | Backend | Latency | RTF |
