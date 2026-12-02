@@ -28,6 +28,15 @@ log = logging.getLogger(__name__)
 # Accepting the variants keeps a name or price from being spoken as a placeholder.
 _MASK_RE = re.compile(r"\[\[?\s*([TP])\s*(\d+)\s*\]?\]?", re.IGNORECASE)
 _TOKEN_RE = re.compile(r"[^\W_]+(?:['’._-][^\W_]+)*", re.UNICODE)
+# Numeric tokens for the translation fidelity check: any digit run, possibly
+# with thousands separators and a decimal part. Commas are stripped before
+# comparison so "4,500" and "4500" are treated as the same value.
+_NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def _numbers(text: str) -> set[str]:
+    """Set of normalised numeric tokens in ``text`` (commas removed)."""
+    return {m.replace(",", "") for m in _NUMBER_RE.findall(text or "")}
 # Scripts written without spaces (CJK, kana, hangul) have no word boundary to
 # anchor a term on, so those terms are matched without lookarounds.
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]")
@@ -316,6 +325,17 @@ class Glossary:
         if strict and not lossless:
             log.warning("fact-loss detected in LLM output; using corrected transcript instead")
             return original
+        # Number fidelity: a translation (or rewrite) must not invent numeric
+        # values that were not in the source. This catches hallucinations such as
+        # "the total is 1,200" when the source only mentions 4,500.
+        if strict:
+            invented = _numbers(restored) - _numbers(original)
+            if invented:
+                log.warning(
+                    "invented number(s) in LLM output %s; using corrected transcript instead",
+                    sorted(invented),
+                )
+                return original
         return restored
 
     # ------------------------------------------------------------------ #

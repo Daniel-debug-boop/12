@@ -123,7 +123,7 @@ published transcript (English) or the source sentence used to synthesize audio
 | English (babble 5 dB) | NOIZEUS babble 5 dB sp07 | "We find joy in the simplest thing." | "Encontramos alegría en la más simple cosa." (→ Spanish) | 0.143 |
 | English (street 10 dB) | NOIZEUS street 10 dB sp07 | "We find joy in the simplest thing." | "Encontramos alegría en la más simple cosa." (→ Spanish) | 0.143 |
 | Spanish | Piper `es_ES-sharvard-medium` (clean) | "El precio es 4,500 rupias y la entrega es mañana." | "The price is 4,500 rupees and the delivery is tomorrow." (→ English) | 0.250* |
-| Urdu | Piper `ur_PK-fasih-medium` (clean) | "کیمت 4,500 رپائے اور دیلیوی کل ہے" | "The price is 4,500 rupees and the total is 1,200." (→ English) | 0.727 |
+| Urdu | Piper `ur_PK-fasih-medium` (clean) | "کیمت 4,500 رپائے اور دیلیوی کل ہے" | "The price is 4,500 rupees, and the delivery cost is." (→ English) | 0.727 |
 
 \* Spanish WER is a tokenization artifact: STT correctly rendered "cuatro mil
 quinientos" as the digit "4,500"; semantically the price is preserved.
@@ -136,9 +136,12 @@ Notes:
 - Spanish STT preserved the number (4,500) and the translation correctly output
   "4,500 rupees" — glossary/number fidelity holds across languages.
 - Urdu STT had significant errors ("قیمت"→"کیمت", "دیلیوری"→"دیلیوی", number
-  converted to digits). The LLM translation hallucinated "the total is 1,200"
-  which is not in the source — a fidelity failure. Urdu needs more validation
-  with real recordings and glossary protection.
+  converted to digits). After the fidelity fix (number-preservation check in
+  `apply_llm_output` plus a strengthened translate prompt), the LLM no longer
+  hallucinates the invented "1,200"; output is "The price is 4,500 rupees,
+  and the delivery cost is." — closer but still imperfect ("delivery cost is"
+  instead of "delivery is tomorrow"). Urdu needs more validation with real
+  recordings, glossary protection, and STT accuracy improvements.
 - TTS: Piper default voice for English; non-English voices (`es_ES-sharvard-medium`,
   `ur_PK-fasih-medium`) under `tts-extra` selected via `tts.piper_model_path` /
   `tts.piper_config_path`.
