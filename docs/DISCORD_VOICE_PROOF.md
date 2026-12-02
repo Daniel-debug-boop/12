@@ -86,7 +86,53 @@ DM and re-attach `voice_proof.wav` (or regenerate with
 `aivoice`'s TTS stage), then send. On a machine with a microphone, replace
 the synthetic WAV with a real capture from `AI_Clean_Microphone`.
 
-## 4. What is NOT proven here
+## 6. Discord voice-channel test loop ("call tet original", unmuted)
+
+Recorded 2026-12-02. This loop uses the connected Discord account
+(`discord_broken-bogle`) and a voice channel with active speakers, with the
+AIVoice pipeline in the middle. It is the **unmuted** variant ("call tet
+original"); a muted variant would silence the sent side.
+
+### 6.1 Channel selected for entry
+
+Via the guild widget (Socialize | Active VC Server, guild
+`505974446914535426`), the account can see voice channels that currently have
+speakers, e.g. `Public | #1` (`1122342745432916083`) with members present.
+The account is a member of this guild (permissions `141566520921089`). Entry
+into the voice channel itself must be performed on the tester's machine with a
+real Discord client; the REST integration used here cannot join or stream audio.
+
+### 6.2 Input / output marking
+
+| Side | Label | What it is |
+|---|---|---|
+| Sent voice (AIVoice output into the virtual mic) | **input** | Messy open-source audio (synthetic cadence / NOIZEUS corpus) played through the AIVoice pipeline in multiple languages (English, Spanish, Urdu). |
+| Discord side (voice channel response) | **output** | What the Discord participants / the channel hear after the pipeline processes and resynthesizes the audio. |
+
+### 6.3 Pipeline pass (different languages)
+
+The pipeline is driven by `scripts/stress_simulated_mic.py` with messy
+open-source audio. For multilingual coverage:
+
+- English: default `faster-whisper-base.en` (beam 2).
+- Spanish / Urdu / auto: multilingual `faster-whisper-small` is auto-selected
+  when installed (see `aivoice/stages/stt.py`).
+- TTS: Piper default voice for English; optional non-English Piper voices
+  (`es_ES-sharvard-medium`, `ur_PK-fasih-medium`) under `tts-extra` are selected
+  via `tts.piper_model_path` / `tts.piper_config_path`.
+
+A run on 2 vCPU / 4 GB with synthetic 8 s audio (no LLM) completed: 2 STT
+utterances, STT 8.4-9.3 s, TTS 88.8 ms, peak RSS 3923 MB, exit 0 (see
+`logs/stress-sim-mic.json`).
+
+### 6.4 Loop definition
+
+- **Loop name:** `call tet original` (unmuted).
+- **Input:** sent voice (AIVoice output).
+- **Output:** Discord side (voice channel).
+- **Muted variant:** not this loop; this is the unmuted/original variant.
+
+### 6.5 What is NOT proven here
 
 - No real microphone or call app exists in this sandbox, so no actual audio
   was captured or published. The "voice proof" above is the automated
@@ -94,6 +140,8 @@ the synthetic WAV with a real capture from `AI_Clean_Microphone`.
 - Audible barge-in, 30-minute stability, device reconnects and `aivoice inbound`
   feedback loops remain on the hardware checklist and require a machine with
   `/dev/snd`.
+- Joining/streaming into a Discord voice channel requires a real client on the
+  tester's machine; the REST integration cannot do it.
 EOF
 git add docs/DISCORD_VOICE_PROOF.md && git commit -q -m "$(cat <<'EOF'
 Add Discord voice test proof page
