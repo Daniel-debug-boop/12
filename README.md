@@ -435,6 +435,7 @@ allow-listed config keys may change.
 | [`docs/SIMULATED_MIC.md`](docs/SIMULATED_MIC.md) | NOIZEUS stress runs, hardware tiers, VAD findings |
 | [`docs/LIVE_TESTING.md`](docs/LIVE_TESTING.md) | Live Discord/Zoom acceptance checklist |
 | [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | Common failures and fixes, per platform |
+| [`docs/WINDOWS.md`](docs/WINDOWS.md) | Windows 11 install, VB-CABLE routing, Discord setup (experimental) |
 | [`docs/LEGAL.md`](docs/LEGAL.md) | GPL Piper and Qwen licensing notes for distribution |
 | [`docs/LAUNCH_READINESS.md`](docs/LAUNCH_READINESS.md) | What is shipped/verified vs. owner-blocked |
 | [`docs/REWRITE_FIDELITY.md`](docs/REWRITE_FIDELITY.md) | Why a rewrite is proven before spoken |

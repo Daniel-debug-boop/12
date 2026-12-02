@@ -100,6 +100,11 @@ support cost.
   where the product's core feature cannot work.
 - **A macOS CI job** runs the non-audio tests and the wheel install, so the
   README's macOS claims are verified for capture/playback and import.
+- **Native Windows audio routing** is implemented in
+  `aivoice/audio/windows_io.py` (VB-CABLE detection, device lists, diagnostics)
+  and covered by `tests/test_windows_io.py`. End-to-end Windows 11 hardware
+  validation is **not** available in this repository; see `docs/WINDOWS.md`.
+  The recommended Windows path remains WSL2.
 
 ## Remaining: owner decisions
 
