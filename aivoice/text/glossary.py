@@ -31,12 +31,45 @@ _TOKEN_RE = re.compile(r"[^\W_]+(?:['’._-][^\W_]+)*", re.UNICODE)
 # Numeric tokens for the translation fidelity check: any digit run, possibly
 # with thousands separators and a decimal part. Commas are stripped before
 # comparison so "4,500" and "4500" are treated as the same value.
+# Numeric tokens for the translation fidelity check: any digit run, possibly
+# with thousands separators and a decimal part. Commas are stripped before
+# comparison so "4,500" and "4500" are treated as the same value. Unicode
+# digit scripts (Arabic-Indic used by Urdu, extended Arabic-Indic,
+# Devanagari) are normalised to ASCII first.
+_DIGIT_SCRIPTS = (
+    "٠١٢٣٤٥٦٧٨٩",  # Arabic-Indic (Urdu/Arabic)
+    "۰۱۲۳۴۵۶۷۸۹",  # Extended Arabic-Indic (Persian)
+    "०१२३४५६७८९",  # Devanagari (Hindi)
+)
+_ASCII_DIGITS = "0123456789"
+_DIGIT_MAP = {}
+for _script in _DIGIT_SCRIPTS:
+    for _src, _dst in zip(_script, _ASCII_DIGITS):
+        _DIGIT_MAP[_src] = _dst
+
+
+def _ascii_digits(text: str) -> str:
+    return "".join(_DIGIT_MAP.get(ch, ch) for ch in (text or ""))
+
+
 _NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def _normalize_number(token: str) -> str:
+    token = (token or "").replace(",", "")
+    if "." in token:
+        intpart, frac = token.split(".", 1)
+        if intpart.isdigit() and intpart:
+            intpart = str(int(intpart))
+        return intpart + "." + frac
+    if token.isdigit() and token:
+        return str(int(token))
+    return token
 
 
 def _numbers(text: str) -> set[str]:
     """Set of normalised numeric tokens in ``text`` (commas removed)."""
-    return {m.replace(",", "") for m in _NUMBER_RE.findall(text or "")}
+    return {_normalize_number(m) for m in _NUMBER_RE.findall(_ascii_digits(text or ""))}
 # Scripts written without spaces (CJK, kana, hangul) have no word boundary to
 # anchor a term on, so those terms are matched without lookarounds.
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]")
