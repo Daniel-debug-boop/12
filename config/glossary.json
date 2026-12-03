@@ -3,6 +3,8 @@
   "fuzzy_threshold": 0.9,
   "max_window": 4,
   "terms": [
+    { "canonical": "KlangPipe", "variants": ["ClangPyte", "ClangPipe", "clang pipe", "klan pipe", "klang pipe", "clang pype"] },
+    { "canonical": "Piper text", "variants": ["PiperText", "pipertext"] },
     { "canonical": "Kubernetes", "variants": ["cooper netties", "kuberneties", "k8s", "k 8 s"] },
     { "canonical": "PostgreSQL", "variants": ["post gress", "postgres q l", "post gres"] },
     { "canonical": "FastAPI", "variants": ["fast api", "fast a p i"] },

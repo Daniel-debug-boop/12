@@ -63,7 +63,7 @@ llm:
   n_ctx: 512                  # tight context: enough for prompt + 32-token reply
   n_batch: 256
   n_threads: 2
-  max_tokens: 32
+  max_tokens: 96                 # a 32-token cap truncated longer sentences mid-clause
   temperature: 0.0
   top_p: 0.9
   repeat_penalty: 1.05

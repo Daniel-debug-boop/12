@@ -9,8 +9,34 @@ Every "shipped" claim names the file or command that shows it. Every remaining
 item names the one action that closes it. Nothing here is aspirational.
 
 How to read the ranking: what blocks a sale (can we ship at all, can a buyer
-verify what they download), then distribution, then platform scope, then
-support cost.
+verify what they download), then distribution, then platform scope, then support
+cost.
+
+## Re-verified 2026-12-03 (production pass)
+
+Run in this repository on a 4-vCPU Linux container. These are commands that
+were executed, not claims copied from an older run.
+
+| Gate | Result |
+|---|---|
+| `ruff check aivoice tests` | clean |
+| `mypy` | clean, 48 source files |
+| `pytest` with coverage | all pass, 69% total (gate 55%) |
+| `pytest -m e2e` with the real models | 4 passed: WER 0.20, warm pipeline 5.6 s, TTS p95 197 ms, LLM 3.3 s |
+| `aivoice selftest` | passed (4/4) |
+| `aivoice say` -> WAV (English, Spanish voice) | 3.0 s / 2.1 s written at 24 kHz |
+| `aivoice once` (base.en, no VAD) | transcript repaired to `Hello from KlangPipe...` |
+| Forced rewrite and English->Spanish translation | full sentence, `4,500` preserved |
+| `scripts/ci_sim_call.sh` | pass: 3 utterances, 150 MB peak RSS |
+| `pytest tests/test_windows_io.py` | 5 passed (Linux, mocked `sounddevice`) |
+| `pip-audit -r requirements.lock` / `-r requirements-optional.txt` | no known vulnerabilities |
+| build + `scripts/verify_release.py --require-artifacts` | pass (wheel, sdist, licenses, no weights) |
+| wheel install in a clean venv | `aivoice --version` and package imports work |
+| `aivoice doctor` | 1 failure: PortAudio is not installed in this container (environment, not code); no model size/SHA errors |
+
+Still unverified: live capture/playback through PortAudio, the Windows 11 +
+VB-CABLE path (see [`WINDOWS.md`](WINDOWS.md)), and field-tuned defaults on
+real calls (listed below). The owner decisions below are unchanged.
 
 ## Shipped and verified in this tree
 

@@ -354,8 +354,10 @@ so the next optimisation pass does not rediscover them.
   ~0.5–1 s from the rewrite profile but could speak a dropped fact; it needs a
   per-clause retention check first. What did change is the generation budget:
   it now scales with the input (`3 × words + 8`, capped at `max_tokens`), so a
-  six-word sentence cannot wait out the full 32-token budget (~2.5 s at
-  13 tok/s).
+  six-word sentence cannot wait out the full 96-token budget. The cap was 32 and
+  truncated a 30-word sentence mid-clause (the measured rewrite now finishes); a
+  rewrite that still stops before the source's final sentence is rejected and the
+  source is spoken instead.
 - **No KV/prefix reuse across turns.** The constant system prompt is
   re-evaluated on every call. Worth roughly 0.1–0.2 s at this prompt size, but
   it requires low-level llama.cpp context handling and could not be validated on

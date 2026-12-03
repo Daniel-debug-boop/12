@@ -27,7 +27,10 @@ proprietary sale until option A/B/C is chosen. **Owner + counsel.** If option C
 
 ### 3. Real Windows 11 hardware validation (V4 E2)
 `aivoice/audio/windows_io.py` + `tests/test_windows_io.py` exist but are
-unverified on hardware. Either (a) borrow/rent a Windows 11 machine, install
+unverified on hardware. The free h2.nexus tier was tried and cannot close it: it
+only offers Windows Server 2012 R2 (not Windows 11) as a browser VNC desktop
+with no audio devices, and the VNC canvas cannot be driven non-interactively;
+see `docs/WINDOWS.md`. Either (a) borrow/rent a Windows 11 machine, install
 VB-CABLE, run `aivoice run --profile fast_call` for 30 min, record results in
 `docs/WINDOWS.md`; or (b) explicitly market "Linux/WSL2 only virtual mic" and
 remove the native-Windows claim. Ambiguity here generates support tickets.

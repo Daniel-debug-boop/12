@@ -25,6 +25,12 @@ def _artifact(tmp_path: Path, *, sha: str | None = None) -> Artifact:
     )
 
 
+def test_every_shipped_artifact_has_a_sha256_fingerprint() -> None:
+    """A mirror must not be able to substitute any shipped file."""
+    missing = [a.dest for a in download.ARTIFACTS if not a.sha256]
+    assert not missing, f"no SHA-256 pin for: {sorted(missing)}"
+
+
 def test_download_verifies_sha_and_is_idempotent(tmp_path: Path, monkeypatch) -> None:
     models = tmp_path / "models"
     monkeypatch.setattr(download, "MODELS_DIR", models)

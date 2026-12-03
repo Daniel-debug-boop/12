@@ -175,7 +175,7 @@ class LlmConfig:
     # unchanged prompt is fed to the model.
     n_batch: int = 256
     n_threads: int = 2  # 0 => physical cores (auto)
-    max_tokens: int = 32
+    max_tokens: int = 96
     # Reuse the KV cache for the unchanged system prompt between turns. The
     # prompt is ~130 tokens and prefill is the largest fixed cost per turn on
     # CPU, so caching it is the cheapest latency win that costs no quality.
@@ -421,6 +421,7 @@ _STARTER_GLOSSARY: dict = {
     "max_window": 4,
     "terms": [
         {"canonical": "AIVoice", "variants": ["ai voice", "a voice"]},
+        {"canonical": "KlangPipe", "variants": ["clang pipe", "klan pipe"]},
     ],
     "protected_patterns": [
         r"\b(?:USD|INR|EUR|PKR|GBP|AED)\s?\d[\d,]*(?:\.\d+)?\b",

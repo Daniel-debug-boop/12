@@ -134,6 +134,17 @@ def rewrite_preserves_content(source: str, output: str) -> bool:
     output_words = Counter(_content_words(output))
     if not output_words:
         return False
+    # A source sentence that ends a sentence, echoed by an output that stops
+    # mid-sentence on a missing final word, is a token-budget truncation: the
+    # tail was never generated, so every later clause is gone. Reject it and
+    # let the caller fall back to the source instead of speaking a chopped
+    # sentence.
+    if source.rstrip()[-1:] in ".!?" and output.rstrip()[-1:] not in ".!?":
+        source_tail = _WORD_RE.findall(source.rstrip())
+        if source_tail and _stem(source_tail[-1].rstrip(".!?")) not in {
+            _stem(word) for word in output_words
+        }:
+            return False
     retained, _dropped = _match_words(source_words, output_words)
     coverage = retained / sum(source_words.values())
     if coverage >= _MIN_REWRITE_COVERAGE:

@@ -4,6 +4,35 @@ All notable changes are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **The product name survives STT.** `KlangPipe`/`AIVoice` were absent from the
+  shipped glossary and Whisper heard "ClangPyte"; both names now have canonical
+  entries, so the glossary repairs the transcript and the brand is part of
+  Whisper's initial prompt. `PiperText` is repaired to "Piper text" too.
+- **Long sentences are no longer truncated by the rewrite budget.** A 30-word
+  sentence was cut mid-clause at the 32-token cap; the default is now 96, and a
+  rewrite that stops before the source's final sentence (the final content word
+  is missing while the source ends a sentence) is rejected and the source is
+  spoken instead.
+- **Every model file is pinned by size and SHA-256.** Configs, tokenizers,
+  vocabularies and the optional Spanish/Urdu Piper voices had no digest (or a
+  stale size), so `aivoice download --only tts-extra` failed and a mirror could
+  substitute them. `aivoice/download.py` now has one canonical fingerprint
+  table for all 36 artifacts; downloads are hashed before the atomic rename and
+  `tests/test_download_integrity.py` fails if any artifact lacks a digest.
+- **`Pipeline.prepare()` is idempotent.** `process_file()` calls it too, so a
+  warm pipeline reloaded and re-warmed every stage (seconds on CPU); a repeat
+  call now returns immediately and only loads the LLM when a later call asks for
+  it. `tests/test_pipeline_unit.py` covers both directions.
+- **The real-model E2E gate now actually runs.** It skipped unless every
+  optional artifact (GPU-only turbo, extra voices) was present, so the nightly
+  job was green without running anything. It now requires only the configured
+  models, and it measures a warm pipeline instead of adding the cold model load
+  to the per-turn latency budget.
+
 ## [1.4.0] - 2026-12-02
 
 ### Added

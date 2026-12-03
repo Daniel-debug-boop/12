@@ -4,8 +4,10 @@
 
 Do not open a public issue for a security problem.
 
-Email the maintainers at **security@example.com** (replace with the address you
-monitor before publishing) with:
+Open a private report with GitHub's **Report a vulnerability** form:
+https://github.com/Daniel-debug-boop/KlangPipe/security/advisories/new
+
+Include:
 
 * the affected version (`aivoice --version`),
 * a description and, if possible, a minimal reproduction,
@@ -18,17 +20,31 @@ within 10. Please give us a reasonable window to ship a fix before disclosing.
 
 | Version | Supported |
 |---|---|
-| 1.1.x | Yes |
-| < 1.1 | No |
+| 1.4.x | Yes |
+| < 1.4 | No |
+
+## Known dependency advisories
+
+* **diskcache 5.6.3 (PYSEC-2026-2447 / CVE-2025-69872, medium).** Pulled in
+  by the optional `llama-cpp-python` engine and used only by its `LlamaCache`.
+  KlangPipe never constructs a `LlamaCache` and never passes a cache directory
+  to llama.cpp, so the vulnerable pickle deserialization path is not reachable
+  from this code. It is still installed with `.[llm]`; keep any cache
+  directories out of attacker-writable locations until a fixed release exists
+  (none published as of 2026-12-03). `pip-audit -r requirements.lock` and
+  `pip-audit -r requirements-optional.txt` are clean; this advisory is only in
+  the optional LLM engine's transitive dependency tree.
 
 ## Threat model
 
 AIVoice runs locally and processes microphone audio. The relevant trust
 boundaries:
 
-* **Model downloads.** All weights are fetched over HTTPS and verified against
-  hard-coded SHA-256 digests in `aivoice/download.py`. A mirror cannot substitute
-  a file. `aivoice doctor` re-verifies.
+* **Model downloads.** Every artifact, including configs, tokenizers and the
+  optional Piper voices, is fetched over HTTPS and verified against a hard-coded
+  size and SHA-256 in `aivoice/download.py` before the atomic rename. A mirror
+  cannot substitute a file, and an upstream change fails loudly instead of being
+  accepted. `aivoice doctor` re-verifies.
 * **Language packs.** Packs are data, never code: only allow-listed config keys
   are applied. Remote packs must use HTTPS, paths are confined to the install
   directory, and `--sha256` pins the archive digest. Packs are **not**

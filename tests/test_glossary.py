@@ -17,6 +17,19 @@ def _g() -> Glossary:
     )
 
 
+def test_shipped_glossary_pins_the_product_name_and_feeds_stt_prompt():
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "config" / "glossary.json"
+    g = Glossary.load(path)
+    text, fixes = g.correct_transcript("Hello from ClangPyte.")
+    assert text == "Hello from KlangPipe."
+    assert fixes and fixes[0].exact
+    text, _ = g.correct_transcript("using PiperText to speech")
+    assert text == "using Piper text to speech"
+    assert "KlangPipe" in (g.stt_prompt() or "")
+
+
 def test_exact_variant_correction():
     text, fixes = _g().correct_transcript("we deploy to cooper netties tonight")
     assert "Kubernetes" in text

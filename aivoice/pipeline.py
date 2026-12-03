@@ -100,6 +100,8 @@ class Pipeline:
         self.synthesizer = Synthesizer(cfg.tts)
         self.player: Any = None
         self.capture: Any = None
+        self._prepared = False
+        self._llm_prepared = False
 
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
@@ -134,7 +136,20 @@ class Pipeline:
     # Lifecycle
     # ------------------------------------------------------------------ #
     def prepare(self, *, load_llm: bool = True) -> Pipeline:
-        """Load and warm every model before audio starts (avoids first-turn jank)."""
+        """Load and warm every model before audio starts (avoids first-turn jank).
+
+        Idempotent: `process_file` calls this too, so preparing an already
+        warm pipeline must not reload and re-warm every stage (that costs
+        seconds on CPU). A later call that asks for the LLM loads only the
+        LLM that the first, lighter call skipped.
+        """
+        want_llm = load_llm and self.cfg.llm.enabled and self.cfg.runtime.mode != "passthrough"
+        if self._prepared:
+            if want_llm and not self._llm_prepared:
+                self.rewriter.load()
+                self.rewriter.warmup()
+                self._llm_prepared = True
+            return self
         t0 = time.perf_counter()
         log.info("loading models...")
         self.transcriber.load()
@@ -142,10 +157,12 @@ class Pipeline:
         if self.cfg.tts.enabled and self.cfg.tts.backend != "none":
             self.synthesizer.load()
             self.synthesizer.warmup(profile=self.cfg.runtime.profile)
-        if load_llm and self.cfg.llm.enabled and self.cfg.runtime.mode != "passthrough":
+        if want_llm:
             self.rewriter.load()
             self.rewriter.warmup()
+            self._llm_prepared = True
         self.denoiser.warmup()
+        self._prepared = True
         log.info("models ready in %.1f s", time.perf_counter() - t0)
         return self
 

@@ -27,6 +27,28 @@ def _speech_wav(path: Path, seconds: float = 1.0) -> Path:
     return path
 
 
+def test_prepare_is_idempotent_and_can_add_the_llm_later() -> None:
+    cfg = Config()
+    pipe = Pipeline(cfg)
+    calls: list[str] = []
+    for name in ("transcriber", "synthesizer", "rewriter", "denoiser"):
+        stage = getattr(pipe, name)
+        stage.load = lambda name=name: calls.append(f"{name}.load")  # type: ignore[method-assign]
+        stage.warmup = lambda *a, name=name, **k: calls.append(f"{name}.warmup")  # type: ignore[method-assign]
+
+    pipe.prepare(load_llm=False)
+    first = list(calls)
+    assert "transcriber.load" in first
+    assert "rewriter.load" not in first
+
+    pipe.prepare(load_llm=False)
+    assert calls == first, "a warm pipeline reloaded and re-warmed every stage"
+
+    pipe.prepare()
+    assert calls.count("rewriter.load") == 1
+    assert calls.count("transcriber.load") == 1
+
+
 def test_process_file_stubs_speech_and_writes_output(tmp_path: Path) -> None:
     pipe = _pipeline()
     pipe.transcriber.transcribe = lambda *a, **k: Transcript("hello there friend")  # type: ignore[method-assign]
