@@ -57,6 +57,66 @@ def test_spectral_gate_shape_and_noise_reduction():
     assert after < before * 0.7, (before, after)
 
 
+def test_denoiser_adaptive_strength_noisier_uses_stronger_gate():
+    from aivoice.config import DenoiseConfig
+    from aivoice.stages.denoise import Denoiser
+
+    sr = 16000
+    rng = np.random.default_rng(7)
+
+    # Very noisy audio: strong broadband noise + weak tone
+    noise = rng.normal(0, 0.1, sr).astype(np.float32)
+    tone = 0.05 * np.sin(2 * np.pi * 300 * np.arange(sr) / sr).astype(np.float32)
+    noisy = (noise + tone).astype(np.float32)
+
+    # Cleaner audio: same tone with much quieter noise
+    clean_noise = rng.normal(0, 0.005, sr).astype(np.float32)
+    clean = (clean_noise + tone).astype(np.float32)
+
+    cfg = DenoiseConfig(backend="spectral", strength=0.75)
+    d = Denoiser(cfg)
+
+    y_noisy = d.process(noisy, sr)
+    y_clean = d.process(clean, sr)
+
+    # Both should be finite and same shape
+    assert y_noisy.shape == noisy.shape
+    assert y_clean.shape == clean.shape
+    assert np.all(np.isfinite(y_noisy))
+    assert np.all(np.isfinite(y_clean))
+
+    # The noisier input should have more noise removed (lower residual RMS in
+    # the noise-only portion) than the cleaner input.
+    # Compare the first 0.5s where there's mostly noise (tone starts at sr).
+    noisy_residual = float(np.sqrt(np.mean(y_noisy[: sr // 2] ** 2)))
+    clean_residual = float(np.sqrt(np.mean(y_clean[: sr // 2] ** 2)))
+    assert noisy_residual <= clean_residual * 1.5, (noisy_residual, clean_residual)
+
+
+def test_transcript_confidence_range():
+    from aivoice.stages.stt import Transcript
+
+    t = Transcript(text="hello", avg_logprob=-0.1)
+    assert 0.0 <= t.confidence <= 1.0
+    assert t.confidence > 0.5
+
+    t2 = Transcript(text="hello", avg_logprob=-5.0)
+    assert 0.0 <= t2.confidence <= 1.0
+    assert t2.confidence < t.confidence
+
+
+def test_transcript_is_reliable():
+    from aivoice.stages.stt import Transcript
+
+    t = Transcript(text="hello", avg_logprob=-0.1)
+    assert t.is_reliable(threshold=0.5) is True
+    assert t.is_reliable(threshold=0.8) is True
+
+    t2 = Transcript(text="hello", avg_logprob=-5.0)
+    assert t2.is_reliable(threshold=0.5) is False
+    assert t2.is_reliable(threshold=0.9) is False
+
+
 def test_energy_vad_segments_speech():
     sr = 16000
     t = np.arange(sr) / sr

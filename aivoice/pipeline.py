@@ -515,6 +515,10 @@ class Pipeline:
                 with self.metrics.timer("stt_ms"):
                     tr = self.transcriber.transcribe(clean, item.sample_rate)
                 self.metrics.record("stt_rtf", tr.latency_ms / max(1.0, tr.duration_s * 1000))
+                self.metrics.record("stt_confidence", tr.confidence * 100)
+                if tr.confidence < 0.3 and tr.text.strip():
+                    self.metrics.counter("stt_low_confidence")
+                    log.info("[%d] low-confidence transcript (conf=%.2f): %r", item.id, tr.confidence, tr.text[:60])
                 # Speech end -> transcript ready, the part of the turn a caller
                 # waits through before any synthesis can start.
                 stt_done = time.perf_counter()
