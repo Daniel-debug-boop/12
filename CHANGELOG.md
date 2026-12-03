@@ -21,7 +21,7 @@ All notable changes are recorded here. The format follows
   vocabularies and the optional Spanish/Urdu Piper voices had no digest (or a
   stale size), so `aivoice download --only tts-extra` failed and a mirror could
   substitute them. `aivoice/download.py` now has one canonical fingerprint
-  table for all 36 artifacts; downloads are hashed before the atomic rename and
+  table for all 37 artifacts; downloads are hashed before the atomic rename and
   `tests/test_download_integrity.py` fails if any artifact lacks a digest.
 - **`Pipeline.prepare()` is idempotent.** `process_file()` calls it too, so a
   warm pipeline reloaded and re-warmed every stage (seconds on CPU); a repeat
