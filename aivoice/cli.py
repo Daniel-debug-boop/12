@@ -13,7 +13,7 @@
     aivoice route on|off|status manage the PulseAudio virtual mic
     aivoice profile             detect the active app / latency profile
     aivoice packs list|install|use|remove  language/accent packs
-    aivoice download            fetch default models (~0.95 GB; Kokoro is opt-in)
+    aivoice download            fetch default models (2.4 GB on a mid-tier CPU)
     aivoice config              print effective configuration
     aivoice glossary            inspect the business glossary
     aivoice glossary suggest    mine saved transcripts for near-miss terms
@@ -1214,9 +1214,10 @@ def _doctor_checks(cfg: Config) -> list[tuple[str, str, str]]:
                 )
 
     from .download import verify_models
+    from .hardware import detect_hardware
 
     required_groups = _required_model_groups(cfg)
-    for name, ok, msg in verify_models(required_groups):
+    for name, ok, msg in verify_models(required_groups, tier=detect_hardware().tier):
         rows.append(_check(f"model:{name}", ok, msg, warn=not ok))
 
     sinks: list[str] = []

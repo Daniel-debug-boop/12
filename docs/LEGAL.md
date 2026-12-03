@@ -125,7 +125,7 @@ deliberately excludes audio, transcripts, model weights and credentials.
 - [ ] Every bundled voice checked against the commercial-use list
 - [ ] EULA carries the Gemma use restrictions and an AI-disclosure clause
 - [ ] Privacy policy published (`legal/PRIVACY.md` is a template; the technical
-  statements in it are true of 1.4.0, including `aivoice privacy --purge`)
+  statements in it are true of 1.4.1, including `aivoice privacy --purge`)
 - [ ] `pip-audit` clean; SBOM attached to the release
 - [ ] Release artifacts carry a build provenance attestation
   (`gh attestation verify`, see [SETUP.md](SETUP.md#verifying-a-release-artifact))

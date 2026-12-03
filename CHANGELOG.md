@@ -4,7 +4,7 @@ All notable changes are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.4.1] - 2026-12-03
 
 ### Fixed
 
@@ -32,6 +32,20 @@ All notable changes are recorded here. The format follows
   job was green without running anything. It now requires only the configured
   models, and it measures a warm pipeline instead of adding the cold model load
   to the per-turn latency budget.
+
+### Changed
+
+- **The documented footprint now matches a default download.** A mid-tier CPU
+  installs 2.4 GB (2.2 GiB) including the optional Kokoro backend; entry CPUs
+  install 1.8 GB and GPU-ultra hosts 5.0 GB. The module docstring, README and
+  benchmark/E2E docs previously claimed 1.6 GB / 0.95 GB, and a troubleshooting
+  snippet used an unsupported comma-separated `--only` value.
+- **Model pins live in `ARTIFACTS`.** The temporary `_FINGERPRINTS` overlay was
+  folded into each entry, so size and SHA-256 have one home and cannot drift
+  apart.
+- **`aivoice doctor` checks only the current tier.** It no longer warns about
+  GPU-only turbo weights or alternate LLM sizes that `aivoice download` does not
+  install on this host.
 
 ## [1.4.0] - 2026-12-02
 

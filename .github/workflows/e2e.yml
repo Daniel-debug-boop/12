@@ -1,7 +1,8 @@
 name: E2E (real models)
 
-# Deliberately not triggered by pull_request or push: it downloads ~1 GB of
-# weights and takes tens of minutes, so it must never gate a fast change. The
+# Deliberately not triggered by pull_request or push: a default download is
+# 2.4 GB of weights and takes tens of minutes, so it must never gate a fast
+# change. The
 # nightly run is the regression gate; workflow_dispatch is for checking a branch
 # before a release or after touching a model, prompt or threshold.
 on:

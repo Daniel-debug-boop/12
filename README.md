@@ -56,7 +56,7 @@ keep using Zoom/Discord exactly as before.
 ### What you need
 
 - A Linux computer (Ubuntu tested; macOS/WSL2 also work) with a microphone.
-- 2+ CPU cores, 4 GB RAM, ~2 GB free disk.
+- 2+ CPU cores, 4 GB RAM, ~3 GB free disk (2.4 GB of models).
 - **No GPU, no sound card beyond what you already have.**
 
 ---
@@ -113,7 +113,7 @@ hardware before quoting them.
 | **Accuracy** | WER 0.000 on NOIZEUS street noise at 10 dB | [`docs/SIMULATED_MIC.md`](docs/SIMULATED_MIC.md) |
 | **Synthesis** | Piper RTF 0.039, 148 ms first clause | [`docs/BENCHMARK.md`](docs/BENCHMARK.md) |
 | **Memory** | 916 MB peak RSS for a long turn, 2662 MB ceiling on the 4 GB tier | [`docs/SIMULATED_MIC.md`](docs/SIMULATED_MIC.md) |
-| **Footprint** | ~0.95 GB of models; Kokoro adds ~354 MB | `aivoice doctor` |
+| **Footprint** | 2.4 GB of models on a mid-tier CPU (1.8 GB entry, 5.0 GB GPU); Kokoro is 354 MB of that and only loads with `tts.backend=kokoro` | `aivoice doctor` |
 
 ### Latency by host (new results)
 
@@ -180,7 +180,7 @@ pip install -e .
 CMAKE_ARGS="-DGGML_NATIVE=ON" MAKEFLAGS="-j$(nproc)" \
   pip install --no-cache-dir llama-cpp-python==0.3.38
 
-# models (~0.95 GB; Kokoro is opt-in) and the virtual mic
+# models (2.4 GB on a mid-tier CPU) and the virtual mic
 python -m aivoice download
 bash scripts/virtual_mic.sh on
 aivoice run --profile fast_call
@@ -496,7 +496,7 @@ falls back to Kokoro implicitly.
 
 - **Linux** with PulseAudio or PipeWire (tested on Ubuntu 24.04).
 - **Python 3.10–3.13** (3.12 recommended; 3.14 too new for wheels).
-- **2+ CPU cores**, **4+ GB RAM**, **~2 GB disk** for models.
+- **2+ CPU cores**, **4+ GB RAM**, **~3 GB free disk** (2.4 GB of models).
 - **No GPU required.**
 
 ---

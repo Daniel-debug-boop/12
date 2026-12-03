@@ -1,13 +1,19 @@
 """Resumable, checksum-verified model downloader.
 
-Full footprint including optional Kokoro: ~1.6 GB
-    Qwen 2.5 1.5B Q4_K_M  1.1 GB  (default LLM, ungated, Apache-2.0)
-    Piper voice + config    63 MB  (default, ~10x faster on CPU)
-    Whisper base.en       151 MB  (default STT; better noisy accuracy)
-    Whisper base          151 MB  (multilingual; downloaded by default for auto-detect/translation)
-    Whisper tiny           78 MB  (kept as a low-power fallback)
-    Silero VAD int8        0.6 MB
-    Kokoro fp32 + voices   354 MB  (optional; separate download)
+Download footprint (decimal units, matching `aivoice download`):
+    Mid-tier CPU default: 2.4 GB (2.2 GiB)
+        Qwen 2.5 1.5B Q4_K_M  1.1 GB  (default LLM, ungated, Apache-2.0)
+        Whisper small         486 MB  (multilingual fallback/Urdu)
+        Kokoro fp32 + voices  354 MB  (optional backend, downloaded by default)
+        Whisper base.en       148 MB  (default STT; better noisy accuracy)
+        Whisper base          148 MB  (multilingual auto-detect/translation)
+        Whisper tiny           78 MB  (low-power fallback)
+        Piper voice + config   63 MB  (default TTS, ~10x faster on CPU)
+        Silero VAD int8       0.6 MB
+    Entry CPU: 1.8 GB (Qwen 0.5B 469 MB instead of 1.5B).
+    GPU ultra: 5.0 GB (Qwen 3B 2.0 GB + Whisper large-v3-turbo 1.6 GB).
+    Optional: `--only stt-extra` small.en 486 MB, `--only tts-extra`
+    Spanish + Urdu voices 142 MB.
 
 Every file lands atomically (`.part` -> rename) and is verified by size and
 SHA-256 before it is renamed into place.
@@ -22,7 +28,7 @@ import shutil
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 from .config import PROJECT_ROOT
@@ -53,14 +59,17 @@ class Artifact:
 ARTIFACTS: tuple[Artifact, ...] = (
     # ---- STT: Systran/faster-whisper-tiny (CTranslate2 INT8) ----
     Artifact("stt", "whisper config", f"{_HF}/Systran/faster-whisper-tiny/resolve/main/config.json",
-             "faster-whisper-tiny/config.json", 2249),
+             "faster-whisper-tiny/config.json", 2249,
+             "a73a28cdfe1c43ccc7202fa333d1f89c202477271407ae9a7f19afa52039cac8"),
     Artifact("stt", "whisper weights", f"{_HF}/Systran/faster-whisper-tiny/resolve/main/model.bin",
              "faster-whisper-tiny/model.bin", 75538270,
              "dcb76c6586fc06cbdac6dd21f14cfd129cc4cdd9dce19bf4ffa62e59cbe6e6d1"),
     Artifact("stt", "whisper tokenizer", f"{_HF}/Systran/faster-whisper-tiny/resolve/main/tokenizer.json",
-             "faster-whisper-tiny/tokenizer.json", 2203239),
+             "faster-whisper-tiny/tokenizer.json", 2203239,
+             "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"),
     Artifact("stt", "whisper vocab", f"{_HF}/Systran/faster-whisper-tiny/resolve/main/vocabulary.txt",
-             "faster-whisper-tiny/vocabulary.txt", 459861),
+             "faster-whisper-tiny/vocabulary.txt", 459861,
+             "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"),
     # ---- STT: Systran/faster-whisper-base.en (default; better noisy accuracy) ----
     Artifact("stt", "whisper base.en config", f"{_HF}/Systran/faster-whisper-base.en/resolve/main/config.json",
              "faster-whisper-base.en/config.json", 2227,
@@ -75,46 +84,65 @@ ARTIFACTS: tuple[Artifact, ...] = (
              "faster-whisper-base.en/vocabulary.txt", 422309,
              "ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf"),
     # ---- STT: multilingual base (default; enables auto-detect and translation) ----
-    # Downloaded by default so non-English speech works out of the box. small.en
-    # remains opt-in via `aivoice download --only stt-extra`.
     Artifact("stt", "whisper base (multilingual) config", f"{_HF}/Systran/faster-whisper-base/resolve/main/config.json",
-             "faster-whisper-base/config.json", 2309),
+             "faster-whisper-base/config.json", 2309,
+             "56a6d8110d311f19c8f0471e562832c7527f146b567275bfca59fcf7c184da9a"),
     Artifact("stt", "whisper base (multilingual) weights", f"{_HF}/Systran/faster-whisper-base/resolve/main/model.bin",
-             "faster-whisper-base/model.bin", 145217532),
+             "faster-whisper-base/model.bin", 145217532,
+             "d01c3014881c9c6f3133c182f3d2887eb6ca1c789a7538c5c007196857a0a6a9"),
     Artifact("stt", "whisper base (multilingual) tokenizer", f"{_HF}/Systran/faster-whisper-base/resolve/main/tokenizer.json",
-             "faster-whisper-base/tokenizer.json", 2203239),
+             "faster-whisper-base/tokenizer.json", 2203239,
+             "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"),
     Artifact("stt", "whisper base (multilingual) vocab", f"{_HF}/Systran/faster-whisper-base/resolve/main/vocabulary.txt",
-             "faster-whisper-base/vocabulary.txt", 459861),
+             "faster-whisper-base/vocabulary.txt", 459861,
+             "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"),
     # ---- STT: multilingual small (default; better non-English/Urdu accuracy) ----
     Artifact("stt", "whisper small (multilingual) config", f"{_HF}/Systran/faster-whisper-small/resolve/main/config.json",
-             "faster-whisper-small/config.json", 2370),
+             "faster-whisper-small/config.json", 2370,
+             "b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828"),
     Artifact("stt", "whisper small (multilingual) weights", f"{_HF}/Systran/faster-whisper-small/resolve/main/model.bin",
              "faster-whisper-small/model.bin", 483546902,
              "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671"),
     Artifact("stt", "whisper small (multilingual) tokenizer", f"{_HF}/Systran/faster-whisper-small/resolve/main/tokenizer.json",
-             "faster-whisper-small/tokenizer.json", 2203239),
+             "faster-whisper-small/tokenizer.json", 2203239,
+             "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"),
     Artifact("stt", "whisper small (multilingual) vocab", f"{_HF}/Systran/faster-whisper-small/resolve/main/vocabulary.txt",
-             "faster-whisper-small/vocabulary.txt", 459861),
+             "faster-whisper-small/vocabulary.txt", 459861,
+             "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"),
+    # ---- STT: faster-whisper small.en (opt-in via `--only stt-extra`) ----
     Artifact("stt-extra", "whisper small.en config", f"{_HF}/Systran/faster-whisper-small.en/resolve/main/config.json",
-             "faster-whisper-small.en/config.json", 2657),
+             "faster-whisper-small.en/config.json", 2657,
+             "666a9605530ac1f61fa8177f3702b4dacec9966749e42610839fcc32661d5fae"),
     Artifact("stt-extra", "whisper small.en weights", f"{_HF}/Systran/faster-whisper-small.en/resolve/main/model.bin",
-             "faster-whisper-small.en/model.bin", 483545366),
+             "faster-whisper-small.en/model.bin", 483545366,
+             "62b2a45b05ee59acb4a5341b33ee35e041395d378d418a18acfe4c9e768ee37a"),
     Artifact("stt-extra", "whisper small.en tokenizer", f"{_HF}/Systran/faster-whisper-small.en/resolve/main/tokenizer.json",
-             "faster-whisper-small.en/tokenizer.json", 2128466),
+             "faster-whisper-small.en/tokenizer.json", 2128466,
+             "929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df"),
     Artifact("stt-extra", "whisper small.en vocab", f"{_HF}/Systran/faster-whisper-small.en/resolve/main/vocabulary.txt",
-             "faster-whisper-small.en/vocabulary.txt", 422309),
-    # ---- STT: faster-whisper large-v3-turbo (gpu tier) ----
+             "faster-whisper-small.en/vocabulary.txt", 422309,
+             "ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf"),
+    # ---- STT: faster-whisper large-v3-turbo (GPU tier only) ----
     Artifact("stt", "whisper large-v3-turbo config", f"{_HF}/mobiuslabsgmbh/faster-whisper-large-v3-turbo/resolve/main/config.json",
-             "faster-whisper-large-v3-turbo/config.json", 0, None, tiers=frozenset({"gpu_ultra"})),
+             "faster-whisper-large-v3-turbo/config.json", 2263,
+             "b0253ea6c0d3bea6b1e19e91a02acfd3b53f4467362efcb5a3e6b16c9b3a9b7e",
+             tiers=frozenset({"gpu_ultra"})),
     Artifact("stt", "whisper large-v3-turbo weights", f"{_HF}/mobiuslabsgmbh/faster-whisper-large-v3-turbo/resolve/main/model.bin",
              "faster-whisper-large-v3-turbo/model.bin", 1617884929,
-             "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da", tiers=frozenset({"gpu_ultra"})),
+             "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da",
+             tiers=frozenset({"gpu_ultra"})),
     Artifact("stt", "whisper large-v3-turbo preprocessor", f"{_HF}/mobiuslabsgmbh/faster-whisper-large-v3-turbo/resolve/main/preprocessor_config.json",
-             "faster-whisper-large-v3-turbo/preprocessor_config.json", 0, None, tiers=frozenset({"gpu_ultra"})),
+             "faster-whisper-large-v3-turbo/preprocessor_config.json", 340,
+             "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
+             tiers=frozenset({"gpu_ultra"})),
     Artifact("stt", "whisper large-v3-turbo tokenizer", f"{_HF}/mobiuslabsgmbh/faster-whisper-large-v3-turbo/resolve/main/tokenizer.json",
-             "faster-whisper-large-v3-turbo/tokenizer.json", 2710337, None, tiers=frozenset({"gpu_ultra"})),
+             "faster-whisper-large-v3-turbo/tokenizer.json", 2710337,
+             "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd",
+             tiers=frozenset({"gpu_ultra"})),
     Artifact("stt", "whisper large-v3-turbo vocab", f"{_HF}/mobiuslabsgmbh/faster-whisper-large-v3-turbo/resolve/main/vocabulary.json",
-             "faster-whisper-large-v3-turbo/vocabulary.json", 0, None, tiers=frozenset({"gpu_ultra"})),
+             "faster-whisper-large-v3-turbo/vocabulary.json", 1068114,
+             "c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1",
+             tiers=frozenset({"gpu_ultra"})),
     # ---- VAD: Silero v5 ONNX (uint8) ----
     Artifact("vad", "silero vad", f"{_HF}/onnx-community/silero-vad/resolve/main/onnx/model_uint8.onnx",
              "silero_vad_int8.onnx", 639335,
@@ -122,12 +150,16 @@ ARTIFACTS: tuple[Artifact, ...] = (
     # ---- LLM: Qwen 2.5 1.5B Instruct Q4_K_M (Apache-2.0, ungated) ----
     Artifact("llm", "qwen 2.5 1.5b", f"{_HF}/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
              "qwen2.5-1.5b-instruct-q4_k_m.gguf", 1117320736,
-             "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e", tiers=frozenset({"mid_tier"})),
-    # Qwen 2.5 variants per tier.
+             "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+             tiers=frozenset({"mid_tier"})),
     Artifact("llm", "qwen 2.5 0.5b", f"{_HF}/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
-             "qwen2.5-0.5b-instruct-q4_k_m.gguf", 491400032, None, tiers=frozenset({"entry_cpu"})),
+             "qwen2.5-0.5b-instruct-q4_k_m.gguf", 491400032,
+             "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+             tiers=frozenset({"entry_cpu"})),
     Artifact("llm", "qwen 2.5 3b", f"{_HF}/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
-             "qwen2.5-3b-instruct-q4_k_m.gguf", 2104932768, None, tiers=frozenset({"gpu_ultra"})),
+             "qwen2.5-3b-instruct-q4_k_m.gguf", 2104932768,
+             "626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d",
+             tiers=frozenset({"gpu_ultra"})),
     # ---- Optional TTS: Kokoro-82M fp32 + voice styles ----
     # fp32 is deliberately the default: on CPUs without VNNI the int8 graph's
     # ConvInteger kernels are ~2x SLOWER than fp32 (measured), and fp32 sounds
@@ -149,70 +181,20 @@ ARTIFACTS: tuple[Artifact, ...] = (
     Artifact("tts", "piper config", f"{_HF}/rhasspy/piper-voices/resolve/main/en/en_US/joe/medium/en_US-joe-medium.onnx.json",
              "piper/en_US-joe-medium.onnx.json", 6284,
              "9b91a652090ffa8a49e36569afa9acc8ead2b3a22a950e8e6ca11914f3e85d56"),
-    # ---- Optional non-English TTS: Piper voices (opt-in via `aivoice download --only tts-extra`) ----
+    # ---- Optional non-English TTS: Piper voices (opt-in via `--only tts-extra`) ----
     Artifact("tts-extra", "piper spanish voice", f"{_HF}/rhasspy/piper-voices/resolve/main/es/es_ES/sharvard/medium/es_ES-sharvard-medium.onnx",
-             "piper/es_ES-sharvard-medium.onnx", 76733615),
+             "piper/es_ES-sharvard-medium.onnx", 76753841,
+             "234dc4cf0fdb53ccb76b9b2c4d7ef1330364762674c1b78c1b62d8608c528a54"),
     Artifact("tts-extra", "piper spanish config", f"{_HF}/rhasspy/piper-voices/resolve/main/es/es_ES/sharvard/medium/es_ES-sharvard-medium.onnx.json",
-             "piper/es_ES-sharvard-medium.onnx.json", 350),
+             "piper/es_ES-sharvard-medium.onnx.json", 6160,
+             "c3d92a576c2fb5ac5120c9feeb6dd09e6577a564e20c75b91981ee1ceb441a90"),
     Artifact("tts-extra", "piper urdu voice", f"{_HF}/rhasspy/piper-voices/resolve/main/ur/ur_PK/fasih/medium/ur_PK-fasih-medium.onnx",
-             "piper/ur_PK-fasih-medium.onnx", 64832023),
+             "piper/ur_PK-fasih-medium.onnx", 64832023,
+             "dd90575d8729222b1a90b3fc7137118588f7e3c89c41e4b88dfc8e4194313522"),
     Artifact("tts-extra", "piper urdu config", f"{_HF}/rhasspy/piper-voices/resolve/main/ur/ur_PK/fasih/medium/ur_PK-fasih-medium.onnx.json",
-             "piper/ur_PK-fasih-medium.onnx.json", 338),
+             "piper/ur_PK-fasih-medium.onnx.json", 3237,
+             "05709bd87f1b619e4d359a7d731246d09686dc11c3adce23b09ea9faa4fd4a62"),
 )
-
-# Canonical fingerprints: exact size and SHA-256 for every shipped artifact.
-# A download is hashed before the atomic rename, so a mirror cannot substitute
-# a file and a changed upstream release fails loudly instead of being accepted.
-# This table is the single source of truth; it also repairs entries above that
-# only had a size (configs, tokenizers, vocabularies, optional voices) or a
-# stale size from an earlier upstream upload.
-_FINGERPRINTS: dict[str, tuple[int, str]] = {
-    "faster-whisper-tiny/config.json": (2249, "a73a28cdfe1c43ccc7202fa333d1f89c202477271407ae9a7f19afa52039cac8"),
-    "faster-whisper-tiny/model.bin": (75538270, "dcb76c6586fc06cbdac6dd21f14cfd129cc4cdd9dce19bf4ffa62e59cbe6e6d1"),
-    "faster-whisper-tiny/tokenizer.json": (2203239, "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"),
-    "faster-whisper-tiny/vocabulary.txt": (459861, "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"),
-    "faster-whisper-base.en/config.json": (2227, "f3bc3821e9fc76a27bae538e11ae5b677dcdd352b4600429ce7951d398569aeb"),
-    "faster-whisper-base.en/model.bin": (145216508, "2a166925539a16005f14ff328359f9b9adb9dc4fb631bb3b227526862e93e2ef"),
-    "faster-whisper-base.en/tokenizer.json": (2128466, "929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df"),
-    "faster-whisper-base.en/vocabulary.txt": (422309, "ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf"),
-    "faster-whisper-base/config.json": (2309, "56a6d8110d311f19c8f0471e562832c7527f146b567275bfca59fcf7c184da9a"),
-    "faster-whisper-base/model.bin": (145217532, "d01c3014881c9c6f3133c182f3d2887eb6ca1c789a7538c5c007196857a0a6a9"),
-    "faster-whisper-base/tokenizer.json": (2203239, "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"),
-    "faster-whisper-base/vocabulary.txt": (459861, "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"),
-    "faster-whisper-small/config.json": (2370, "b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828"),
-    "faster-whisper-small/model.bin": (483546902, "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671"),
-    "faster-whisper-small/tokenizer.json": (2203239, "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"),
-    "faster-whisper-small/vocabulary.txt": (459861, "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"),
-    "faster-whisper-small.en/config.json": (2657, "666a9605530ac1f61fa8177f3702b4dacec9966749e42610839fcc32661d5fae"),
-    "faster-whisper-small.en/model.bin": (483545366, "62b2a45b05ee59acb4a5341b33ee35e041395d378d418a18acfe4c9e768ee37a"),
-    "faster-whisper-small.en/tokenizer.json": (2128466, "929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df"),
-    "faster-whisper-small.en/vocabulary.txt": (422309, "ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf"),
-    "faster-whisper-large-v3-turbo/config.json": (2263, "b0253ea6c0d3bea6b1e19e91a02acfd3b53f4467362efcb5a3e6b16c9b3a9b7e"),
-    "faster-whisper-large-v3-turbo/model.bin": (1617884929, "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da"),
-    "faster-whisper-large-v3-turbo/preprocessor_config.json": (340, "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711"),
-    "faster-whisper-large-v3-turbo/tokenizer.json": (2710337, "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd"),
-    "faster-whisper-large-v3-turbo/vocabulary.json": (1068114, "c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1"),
-    "silero_vad_int8.onnx": (639335, "982c96dc518784fb9d19bc7f56cc8252473b020e4f2099f32049e4ad0b3b43e7"),
-    "qwen2.5-1.5b-instruct-q4_k_m.gguf": (1117320736, "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e"),
-    "qwen2.5-0.5b-instruct-q4_k_m.gguf": (491400032, "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"),
-    "qwen2.5-3b-instruct-q4_k_m.gguf": (2104932768, "626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d"),
-    "kokoro-v1.0.onnx": (325505369, "beb0d1848dee9a49da392cc3df26958d46cfa35d321edf434f52949153f0df3a"),
-    "voices-v1.0.bin": (28214398, "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"),
-    "piper/en_US-joe-medium.onnx": (63221984, "abf4b998e34045cbd00eaf050de2de620f81ded6eb8b85a24b022a1c2b3f08d2"),
-    "piper/en_US-joe-medium.onnx.json": (6284, "9b91a652090ffa8a49e36569afa9acc8ead2b3a22a950e8e6ca11914f3e85d56"),
-    "piper/es_ES-sharvard-medium.onnx": (76753841, "234dc4cf0fdb53ccb76b9b2c4d7ef1330364762674c1b78c1b62d8608c528a54"),
-    "piper/es_ES-sharvard-medium.onnx.json": (6160, "c3d92a576c2fb5ac5120c9feeb6dd09e6577a564e20c75b91981ee1ceb441a90"),
-    "piper/ur_PK-fasih-medium.onnx": (64832023, "dd90575d8729222b1a90b3fc7137118588f7e3c89c41e4b88dfc8e4194313522"),
-    "piper/ur_PK-fasih-medium.onnx.json": (3237, "05709bd87f1b619e4d359a7d731246d09686dc11c3adce23b09ea9faa4fd4a62"),
-}
-
-
-def _pinned(artifact: Artifact) -> Artifact:
-    size, sha = _FINGERPRINTS.get(artifact.dest, (artifact.size, artifact.sha256))
-    return replace(artifact, size=size, sha256=sha)
-
-
-ARTIFACTS = tuple(_pinned(artifact) for artifact in ARTIFACTS)
 
 
 def _human(n: float) -> str:
@@ -401,11 +383,19 @@ def download_all(
     return manifest
 
 
-def verify_models(groups: set[str] | None = None) -> list[tuple[str, bool, str]]:
-    """Return (file, ok, message) for doctor/selftest."""
+def verify_models(
+    groups: set[str] | None = None, *, tier: str | None = None
+) -> list[tuple[str, bool, str]]:
+    """Return (file, ok, message) for doctor/selftest.
+
+    Pass ``tier`` to check only the artifacts ``download_all`` installs on that
+    hardware tier, so doctor does not warn about GPU-only weights on a CPU box.
+    """
     out: list[tuple[str, bool, str]] = []
     for art in ARTIFACTS:
         if groups is not None and art.group not in groups:
+            continue
+        if tier is not None and art.tiers is not None and tier not in art.tiers:
             continue
         dest = MODELS_DIR / art.dest
         if not dest.exists():

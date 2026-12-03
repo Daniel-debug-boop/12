@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aivoice"
-version = "1.4.0"
+version = "1.4.1"
 description = "Real-time CPU voice pipeline: denoise -> STT -> grammar/translate -> TTS into a virtual microphone"
 readme = "README.md"
 requires-python = ">=3.10,<3.14"

@@ -9,9 +9,9 @@ the gate can be tightened without editing code:
     AIVOICE_E2E_MAX_MS             whole-file pipeline budget (default 20000)
     AIVOICE_E2E_MAX_TTS_P95_MS     synthesis latency budget (default 2500)
 
-Every test is skipped unless the real models are present, so the fast pull
-request matrix never downloads ~1 GB or depends on a network. The nightly
-`.github/workflows/e2e.yml` job downloads them and runs `-m e2e`.
+Every test is skipped unless the configured models are present, so the fast
+pull request matrix never downloads 2.4 GB or depends on a network. The
+nightly `.github/workflows/e2e.yml` job downloads them and runs `-m e2e`.
 """
 
 from __future__ import annotations
