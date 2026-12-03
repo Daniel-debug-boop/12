@@ -241,8 +241,8 @@ The first three rows run on every scheduled E2E run and on demand
 per-stage numbers above and cannot be measured in CI, which has no audio
 hardware; treat it as a design target until it is recorded on a real call.
 
-The job is deliberately off the pull-request path: it downloads ~1 GB of real
-model weights, so PR CI stays offline and fast. A regression therefore surfaces
+The job is deliberately off the pull-request path: a default download is
+2.4 GB of real model weights, so PR CI stays offline and fast. A regression therefore surfaces
 on the schedule (or on a manual dispatch) rather than in the PR that caused it —
 run it on demand before a release, and after any dependency or model bump.
 

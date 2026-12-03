@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -69,3 +70,14 @@ def test_verify_models_flags_size_mismatch(tmp_path: Path, monkeypatch) -> None:
     dest.write_bytes(PAYLOAD[:-1])
     _name, passed, message = download.verify_models()[0]
     assert passed is False and "size" in message
+
+
+def test_verify_models_can_ignore_other_tiers(tmp_path: Path, monkeypatch) -> None:
+    models = tmp_path / "models"
+    monkeypatch.setattr(download, "MODELS_DIR", models)
+    digest = hashlib.sha256(PAYLOAD).hexdigest()
+    gpu_only = replace(_artifact(tmp_path, sha=digest), tiers=frozenset({"gpu_ultra"}))
+    monkeypatch.setattr(download, "ARTIFACTS", (gpu_only,))
+
+    assert download.verify_models({"stt"}, tier="mid_tier") == []
+    assert download.verify_models({"stt"}, tier="gpu_ultra")[0][1] is False

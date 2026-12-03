@@ -1,6 +1,6 @@
 # Follow-ups ranked by value
 
-A prioritised backlog for taking KlangPipe/AIVoice from the current `1.4.0`
+A prioritised backlog for taking KlangPipe/AIVoice from the current `1.4.1`
 release candidate to a durable, sellable, multi-platform product. Items 1-8
 are already tracked as owner decisions or hardware blockers in
 [`LAUNCH_READINESS.md`](LAUNCH_READINESS.md); this document adds the engineering
@@ -15,8 +15,8 @@ Legend: **V** = value (1-5), **E** = effort (1-5, 1 = days, 5 = months),
 
 ## Tier 1 — Ship-blocking / revenue-blocking (do these first)
 
-### 1. Cut the `v1.4.0` tag and publish to PyPI (V5 E1)
-Nothing is installable until an annotated tag exists (`git tag -a v1.4.0`).
+### 1. Cut the `v1.4.1` tag and publish to PyPI (V5 E1)
+Nothing is installable until an annotated tag exists (`git tag -a v1.4.1`).
 PyPI trusted publisher + `PUBLISH_TO_PYPI=true`. Already documented in
 `LAUNCH_READINESS.md` §2/§3. **Owner action, one command + account setup.**
 

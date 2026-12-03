@@ -214,12 +214,20 @@ Kokoro ONNX:     beb0d1848dee9a49da392cc3df26958d46cfa35d321edf434f52949153f0df3
 Voices:          bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d
 ```
 
-If you have **disk space issues** (free < 1.5 GB), you can skip the Whisper
-model:
+If you have **disk space issues** (a default download is 2.4 GB), `--only`
+takes one group at a time; there is no comma-separated form:
 
 ```bash
-python -m aivoice download --only vad,tts,llm
+python -m aivoice download --only vad
+python -m aivoice download --only tts
+python -m aivoice download --only llm
+python -m aivoice download --only stt   # all four Whisper variants, ~0.9 GB
 ```
+
+The STT group is required for `aivoice run` and `aivoice once`; only
+`aivoice say` works without it. If 148 MB is enough, keep
+`models/faster-whisper-base.en` and delete the `tiny`, `base` and `small`
+directories, then point both `stt.model` and `stt.rescue_model` at it.
 
 ---
 
@@ -386,7 +394,7 @@ If that doesn't help, check the version:
 
 ```bash
 aivoice --version
-# should say aivoice 1.4.0
+# should say aivoice 1.4.1
 ```
 
 If it says "no such command", the entry point may be mis-configured in
