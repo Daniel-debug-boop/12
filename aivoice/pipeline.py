@@ -33,7 +33,7 @@ from .audio.vad import SpeechSegment, build_segmenter
 from .autoprofile import ProfileWatcher
 from .config import Config
 from .cue import Cue
-from .errors import AIVoiceError, ModelMissingError, StageError
+from .errors import AIVoiceError, AudioRecoveryError, ModelMissingError, StageError
 from .metrics import Metrics
 from .ptt import KeyListener, PttSegmenter, PttSocket, StdinToggle
 from .stages.denoise import build_denoiser
@@ -113,6 +113,7 @@ class Pipeline:
         self._gen_lock = threading.Lock()
         self._next_id = 0
         self._t0 = time.perf_counter()
+        self._recovery = cfg.recovery
         # Pre-allocated framing buffer: capture blocks are appended by index and
         # consumed as views, so the hot path allocates no per-frame arrays.
         self._frame_buf = np.zeros(FRAME * 4, dtype=np.float32)
@@ -122,6 +123,7 @@ class Pipeline:
         self._vad_done = threading.Event()
         self._stt_done = threading.Event()
         self._llm_done = threading.Event()
+        self._health_done = threading.Event()
         self._first_audio_at: dict[int, float] = {}
         self._stt_done_at: dict[int, float] = {}
         self._segmenter: Any = None
@@ -192,7 +194,11 @@ class Pipeline:
         self.player = (
             player
             if player is not None
-            else open_player(self.cfg.audio, samplerate=self.synthesizer.cfg.sample_rate)
+            else open_player(
+                self.cfg.audio,
+                samplerate=self.synthesizer.cfg.sample_rate,
+                recovery=self._recovery,
+            )
         )
         self._t0 = time.perf_counter()
         self.capture = self._open_capture(capture)
@@ -202,6 +208,7 @@ class Pipeline:
             (self._llm_worker, "aivoice-llm"),
             (self._tts_worker, "aivoice-tts"),
             (self._cue_worker, "aivoice-cue"),
+            (self._health_worker, "aivoice-health"),
         ):
             th = threading.Thread(target=target, name=name, daemon=True)
             th.start()
@@ -253,6 +260,7 @@ class Pipeline:
             self.player.close()
             self.player = None
         self.synthesizer.close()
+        self.transcriber.close()
         self.cue.close()
         log.info("pipeline stopped")
         if self.metrics.names():
@@ -320,6 +328,52 @@ class Pipeline:
                 else:
                     self.cue.idle()
 
+    def _check_health_once(self) -> None:
+        """Single watchdog poll: recover unhealthy streams, set _fatal on exhaustion."""
+        if self._stop.is_set():
+            return
+        capture = self.capture
+        if capture is not None and not capture.is_healthy():
+            log.warning("capture stream unhealthy; attempting recovery")
+            self.metrics.counter("capture_recovery")
+            try:
+                capture.recover()
+            except AudioRecoveryError as exc:
+                self._fatal = str(exc)
+                self.metrics.counter("capture_recovery_exhausted")
+                log.error("capture recovery exhausted: %s", exc)
+                return
+        player = self.player
+        if player is not None and not player.is_healthy():
+            log.warning("playback stream unhealthy; attempting recovery")
+            self.metrics.counter("playback_recovery")
+            try:
+                player.recover()
+            except AudioRecoveryError as exc:
+                self._fatal = str(exc)
+                self.metrics.counter("playback_recovery_exhausted")
+                log.error("playback recovery exhausted: %s", exc)
+                return
+
+    def _health_worker(self) -> None:
+        """Watchdog: monitor capture/playback stream health and recover on failure.
+
+        Polls every ``recovery.health_check_interval_s`` seconds. When a stream
+        reports unhealthy (consecutive callback errors past the threshold) it
+        calls :meth:`AudioCapture.recover` / :meth:`AudioPlayer.recover` to
+        reopen the device transparently. If recovery is exhausted, sets
+        ``self._fatal`` so ``run_forever`` surfaces a StageError and the
+        operator can restart.
+        """
+        interval = self._recovery.health_check_interval_s
+        while not self._stop.is_set():
+            if self._stop.wait(interval):
+                return
+            if self._fatal:
+                return
+            self._check_health_once()
+        self._health_done.set()
+
     def _on_profile(self, name: str, window: str, applied: dict) -> None:
         log.info("auto profile -> %s (%s)", name, window or "no window")
         if "vad.min_silence_ms" in applied and self._segmenter is not None:
@@ -335,7 +389,9 @@ class Pipeline:
         if capture is not None:
             return capture.start()
         choice = resolve_input(self.cfg.audio)
-        return AudioCapture(self.cfg.audio, self._on_frame, device=choice.index).start()
+        return AudioCapture(
+            self.cfg.audio, self._on_frame, device=choice.index, recovery=self._recovery
+        ).start()
 
     def feed_frame(self, frame: np.ndarray) -> None:
         """Push one capture block, as the PortAudio callback would."""
@@ -355,11 +411,15 @@ class Pipeline:
         try:
             self._frame_q.put_nowait(frame)
         except queue.Full:
+            # Capture outran the VAD. The oldest block is evicted, so this is
+            # real dropped audio, not backpressure; surface it to metrics so a
+            # benchmark can fail on it instead of guessing from timing.
+            self.metrics.counter("frames_dropped")
             try:
                 self._frame_q.get_nowait()
                 self._frame_q.put_nowait(frame)
             except queue.Empty:
-                pass
+                self.metrics.counter("frames_dropped")
 
     def _on_speech_start(self) -> None:
         """Barge-in: user started talking over the AI."""
@@ -369,8 +429,10 @@ class Pipeline:
         with self._gen_lock:
             self._gen += 1
             gen = self._gen
+        self.metrics.counter("barge_in")
         if self.player is not None and self.player.playing:
             log.info("barge-in (generation %d): flushing playback", gen)
+            self.metrics.counter("playback_flushed")
             self.player.stop()
         # Everything queued belongs to an older generation: discard it.
         while True:
@@ -426,13 +488,16 @@ class Pipeline:
         )
         try:
             self._stt_q.put_nowait(item)
+            self.metrics.counter("utterances_enqueued")
             self.cue.processing("transcribing")
         except queue.Full:
             try:
                 self._stt_q.get_nowait()
                 self._stt_q.put_nowait(item)
+                self.metrics.counter("utterances_enqueued")
+                self.metrics.counter("utterances_dropped")
             except queue.Empty:
-                pass
+                self.metrics.counter("utterances_dropped")
 
     # ------------------------------------------------------------------ #
     # STT
@@ -456,6 +521,10 @@ class Pipeline:
                 with self.metrics.timer("stt_ms"):
                     tr = self.transcriber.transcribe(clean, item.sample_rate)
                 self.metrics.record("stt_rtf", tr.latency_ms / max(1.0, tr.duration_s * 1000))
+                self.metrics.record("stt_confidence", tr.confidence * 100)
+                if tr.confidence < 0.3 and tr.text.strip():
+                    self.metrics.counter("stt_low_confidence")
+                    log.info("[%d] low-confidence transcript (conf=%.2f): %r", item.id, tr.confidence, tr.text[:60])
                 # Speech end -> transcript ready, the part of the turn a caller
                 # waits through before any synthesis can start.
                 stt_done = time.perf_counter()
@@ -465,11 +534,13 @@ class Pipeline:
                     self._stt_done_at.pop(next(iter(self._stt_done_at)))
                 if not tr.text.strip():
                     log.info("[%d] (no speech recognised)", item.id)
+                    self.metrics.counter("empty_transcript")
                     continue
                 corrected, fixes = self.glossary.correct_transcript(tr.text)
                 if fixes:
                     log.info("[%d] glossary fixes: %s", item.id, ", ".join(f"{c.original}->{c.corrected}" for c in fixes))
                 self._log_transcript(item.id, tr.text, corrected, tr.language)
+                self.metrics.counter("utterances_transcribed")
                 if self.cfg.runtime.save_wav_dir:
                     d = self.cfg.resolve(self.cfg.runtime.save_wav_dir)
                     write_wav(d / f"utt_{item.id:04d}_in.wav", clean, item.sample_rate)
@@ -482,13 +553,18 @@ class Pipeline:
                     self._llm_q.put_nowait(job)
                 except queue.Full:
                     log.warning("LLM queue full; dropping utterance %d", item.id)
+                    self.metrics.counter("llm_queue_full")
+                    self.metrics.counter("utterances_dropped")
             except ModelMissingError as exc:
                 self._fatal = str(exc)
+                self.metrics.counter("stt_fatal")
                 log.error("%s", exc)
                 break
             except AIVoiceError as exc:
+                self.metrics.counter("stt_failed")
                 log.error("STT stage failed: %s", exc)
             except Exception:
+                self.metrics.counter("stt_failed")
                 log.exception("unexpected STT failure")
         self._llm_q.put(_END)
         self._stt_done.set()
@@ -511,9 +587,11 @@ class Pipeline:
             try:
                 self._process_text(job)
             except AIVoiceError as exc:
+                self.metrics.counter("llm_failed")
                 log.error("LLM stage failed: %s", exc)
                 self._emit(job, job.text, source="fallback")
             except Exception:
+                self.metrics.counter("llm_failed")
                 log.exception("unexpected LLM failure")
                 self._emit(job, job.text, source="fallback")
         self._tts_q.put(_END)
@@ -695,6 +773,7 @@ class Pipeline:
         try:
             self._tts_q.put_nowait(TextJob(job.id, text, job.generation, job.end_ts, source))
         except queue.Full:
+            self.metrics.counter("tts_queue_full")
             log.warning("TTS queue full; dropping clause")
 
     # ------------------------------------------------------------------ #
@@ -751,8 +830,10 @@ class Pipeline:
                 self.cue.speaking()
                 log.debug("[%d] spoke %r", job.id, job.text[:60])
             except AIVoiceError as exc:
+                self.metrics.counter("tts_failed")
                 log.error("TTS failed: %s", exc)
             except Exception:
+                self.metrics.counter("tts_failed")
                 log.exception("unexpected TTS failure")
 
     # ------------------------------------------------------------------ #
@@ -760,7 +841,11 @@ class Pipeline:
     # ------------------------------------------------------------------ #
     def _start_passthrough(self, *, capture: Any = None, player: Any = None) -> Pipeline:
         log.info("passthrough mode: denoise only, no STT/LLM/TTS")
-        self.player = player if player is not None else open_player(self.cfg.audio, samplerate=48000)
+        self.player = (
+            player
+            if player is not None
+            else open_player(self.cfg.audio, samplerate=48000)
+        )
 
         def on_frame(frame: np.ndarray) -> None:
             if self.player is None:
@@ -773,7 +858,10 @@ class Pipeline:
             self.capture = capture.start()
         else:
             self.capture = AudioCapture(
-                self.cfg.audio, on_frame, device=resolve_input(self.cfg.audio).index
+                self.cfg.audio,
+                on_frame,
+                device=resolve_input(self.cfg.audio).index,
+                recovery=self._recovery,
             ).start()
         return self
 

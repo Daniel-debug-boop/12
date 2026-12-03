@@ -27,8 +27,8 @@ from typing import Any
 
 import numpy as np
 
-from ..config import AudioConfig
-from ..errors import AudioDeviceError
+from ..config import AudioConfig, RecoveryConfig
+from ..errors import AudioDeviceError, AudioRecoveryError
 from .resample import StreamResampler, resample
 
 log = logging.getLogger(__name__)
@@ -193,7 +193,25 @@ def resolve_output(cfg: AudioConfig) -> DeviceChoice:
 # Capture
 # --------------------------------------------------------------------------- #
 class AudioCapture:
-    """Push-model capture: every block is handed to `on_frame` on the audio thread."""
+    """Push-model capture: every block is handed to `on_frame` on the audio thread.
+
+    Mid-session recovery
+    --------------------
+    The PortAudio callback runs on the sound-card thread. When the device dies
+    mid-call (USB unplug, PulseAudio restart, Bluetooth dropout) the callback
+    receives ``status`` errors on every block. After
+    ``recovery.max_consecutive_errors`` consecutive failures the stream is
+    considered unhealthy and :meth:`recover` reopens it transparently, so a
+    transient device loss does not kill the whole session.
+
+    ``recover`` is safe to call from any thread (the watchdog drives it); it
+    stops the old stream, resets error counters, and opens a fresh one with the
+    same settings. All reopen attempts are bounded by
+    ``recovery.recovery_attempts`` with exponential backoff capped at
+    ``recovery.recovery_max_backoff_s``. After ``recovery.recovery_max_cycles``
+    failed cycles, :class:`AudioRecoveryError` is raised and the operator must
+    restart.
+    """
 
     def __init__(
         self,
@@ -202,6 +220,7 @@ class AudioCapture:
         *,
         device: int | None = None,
         rate: int | None = None,
+        recovery: RecoveryConfig | None = None,
     ) -> None:
         self.cfg = cfg
         self.on_frame = on_frame
@@ -212,6 +231,12 @@ class AudioCapture:
         self._resampler: StreamResampler | None = None
         self._overflows = 0
         self._last_status_log = 0.0
+        self._recovery = recovery or RecoveryConfig()
+        self._lock = threading.RLock()
+        self._consecutive_errors = 0
+        self._healthy = True
+        self._recovery_cycles = 0
+        self._recovering = False
 
     def _choose_rate(self) -> int:
         sd = _sd()
@@ -241,6 +266,7 @@ class AudioCapture:
 
         def callback(indata, frames, time_info, status):
             if status:
+                self._record_callback_error()
                 now = time.monotonic()
                 if now - self._last_status_log > 5:
                     self._last_status_log = now
@@ -252,6 +278,7 @@ class AudioCapture:
             try:
                 self.on_frame(mono)
             except Exception:
+                self._record_callback_error()
                 log.exception("on_frame handler failed; dropping block")
 
         def _open() -> Any:
@@ -275,6 +302,8 @@ class AudioCapture:
 
             self.stream = open_with_retry(_open, label="input stream")
         except Exception as exc:
+            with self._lock:
+                self._healthy = False
             raise AudioDeviceError(
                 f"cannot open input stream: {exc}",
                 hint=(
@@ -282,6 +311,10 @@ class AudioCapture:
                     "if the device was just plugged in, run again"
                 ),
             ) from exc
+        with self._lock:
+            self._healthy = True
+            self._consecutive_errors = 0
+            self._recovering = False
         log.info(
             "capture started: device=%s rate=%d block=%dms",
             self.device if self.device is not None else "default",
@@ -290,13 +323,76 @@ class AudioCapture:
         )
         return self
 
+    def _record_callback_error(self) -> None:
+        """Called from the PortAudio callback on every status/failure."""
+        with self._lock:
+            self._consecutive_errors += 1
+            if self._consecutive_errors >= self._recovery.max_consecutive_errors:
+                self._healthy = False
+
+    def is_healthy(self) -> bool:
+        """True while the stream is open and below the error threshold."""
+        with self._lock:
+            return self._healthy and self.stream is not None
+
+    def recover(self) -> None:
+        """Reopen the capture stream after a mid-session device loss.
+
+        Safe to call from any thread. After ``recovery_max_cycles`` failed
+        cycles raises :class:`AudioRecoveryError`.
+        """
+        with self._lock:
+            if self._recovering:
+                return
+            self._recovering = True
+
+        try:
+            backoff = self._recovery.recovery_backoff_s
+            for cycle in range(1, self._recovery.recovery_max_cycles + 1):
+                self._recovery_cycles = cycle
+                log.warning(
+                    "capture recovery cycle %d/%d: reopening input stream",
+                    cycle, self._recovery.recovery_max_cycles,
+                )
+                self.stop()
+                try:
+                    self.start()
+                    with self._lock:
+                        self._healthy = True
+                        self._consecutive_errors = 0
+                        self._recovering = False
+                    log.info("capture recovered after cycle %d", cycle)
+                    return
+                except Exception as exc:  # noqa: BLE001 - PortAudio raises its own types
+                    log.warning("capture recovery cycle %d failed: %s", cycle, exc)
+                    if cycle < self._recovery.recovery_max_cycles:
+                        time.sleep(min(backoff, self._recovery.recovery_max_backoff_s))
+                        backoff = min(backoff * 2, self._recovery.recovery_max_backoff_s)
+            with self._lock:
+                self._healthy = False
+                self._recovering = False
+            raise AudioRecoveryError(
+                f"capture recovery exhausted after {self._recovery.recovery_max_cycles} cycles",
+                hint="unplug/replug the device or restart PulseAudio/PipeWire, then run again",
+            )
+        finally:
+            with self._lock:
+                self._recovering = False
+
     def stop(self) -> None:
-        if self.stream is not None:
+        with self._lock:
+            stream = self.stream
+            self.stream = None
+        if stream is not None:
             try:
-                self.stream.stop()
-                self.stream.close()
-            finally:
-                self.stream = None
+                stream.stop()
+                stream.close()
+            except Exception:  # noqa: BLE001
+                log.debug("capture stream stop/close failed; device may already be gone")
+        with self._lock:
+            self.stream = None
+            self._buf = np.zeros(0, dtype=np.float32)
+            self._pos = 0
 
     def __enter__(self) -> AudioCapture:  # noqa: PYI034 - typing.Self needs 3.11
         return self.start()
@@ -309,19 +405,33 @@ class AudioCapture:
 # Playback
 # --------------------------------------------------------------------------- #
 class AudioPlayer:
-    """Low-latency push-to-play buffer. Safe to call `play` from any thread."""
+    """Low-latency push-to-play buffer. Safe to call `play` from any thread.
 
-    def __init__(self, cfg: AudioConfig, *, device: int | None = None) -> None:
+    Mid-session recovery
+    --------------------
+    Mirrors :class:`AudioCapture`: when the output device dies mid-call the
+    callback logs underrun/overflow errors on every block. After
+    ``recovery.max_consecutive_errors`` consecutive failures
+    :meth:`recover` reopens the stream transparently so a transient output
+    device loss does not drop the conversation.
+    """
+
+    def __init__(self, cfg: AudioConfig, *, device: int | None = None, recovery: RecoveryConfig | None = None) -> None:
         self.cfg = cfg
         self.device = device
         self.stream: Any = None
         self._buf = np.zeros(0, dtype=np.float32)
         self._pos = 0
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._rate = 24000
         self._generation = 0
         self._max_seconds = 60.0
         self._underruns = 0
+        self._recovery = recovery or RecoveryConfig()
+        self._consecutive_errors = 0
+        self._healthy = True
+        self._recovery_cycles = 0
+        self._recovering = False
 
     def start(self, samplerate: int = 24000) -> AudioPlayer:
         sd = _sd()
@@ -335,6 +445,7 @@ class AudioPlayer:
 
         def callback(outdata, frames, time_info, status):
             if status:
+                self._record_callback_error()
                 self._underruns += 1
             with self._lock:
                 avail = len(self._buf) - self._pos
@@ -360,8 +471,70 @@ class AudioPlayer:
             )
             self.stream.start()
         except Exception as exc:
+            with self._lock:
+                self._healthy = False
             raise AudioDeviceError(f"cannot open output stream: {exc}") from exc
+        with self._lock:
+            self._healthy = True
+            self._consecutive_errors = 0
+            self._recovering = False
         return self
+
+    def _record_callback_error(self) -> None:
+        """Called from the PortAudio callback on every status/underrun."""
+        with self._lock:
+            self._consecutive_errors += 1
+            if self._consecutive_errors >= self._recovery.max_consecutive_errors:
+                self._healthy = False
+
+    def is_healthy(self) -> bool:
+        """True while the stream is open and below the error threshold."""
+        with self._lock:
+            return self._healthy and self.stream is not None
+
+    def recover(self) -> None:
+        """Reopen the playback stream after a mid-session device loss.
+
+        Safe to call from any thread. After ``recovery_max_cycles`` failed
+        cycles raises :class:`AudioRecoveryError`.
+        """
+        with self._lock:
+            if self._recovering:
+                return
+            self._recovering = True
+
+        try:
+            backoff = self._recovery.recovery_backoff_s
+            for cycle in range(1, self._recovery.recovery_max_cycles + 1):
+                self._recovery_cycles = cycle
+                log.warning(
+                    "playback recovery cycle %d/%d: reopening output stream",
+                    cycle, self._recovery.recovery_max_cycles,
+                )
+                self.stop()
+                try:
+                    self.start(samplerate=self._rate)
+                    with self._lock:
+                        self._healthy = True
+                        self._consecutive_errors = 0
+                        self._recovering = False
+                    log.info("playback recovered after cycle %d", cycle)
+                    return
+                except Exception as exc:  # noqa: BLE001 - PortAudio raises its own types
+                    log.warning("playback recovery cycle %d failed: %s", cycle, exc)
+                    if cycle < self._recovery.recovery_max_cycles:
+                        time.sleep(min(backoff, self._recovery.recovery_max_backoff_s))
+                        backoff = min(backoff * 2, self._recovery.recovery_max_backoff_s)
+            with self._lock:
+                self._healthy = False
+                self._recovering = False
+            raise AudioRecoveryError(
+                f"playback recovery exhausted after {self._recovery.recovery_max_cycles} cycles",
+                hint="unplug/replug the output device or restart PulseAudio/PipeWire, then run again",
+            )
+        finally:
+            with self._lock:
+                self._recovering = False
 
     @property
     def rate(self) -> int:
@@ -397,6 +570,16 @@ class AudioPlayer:
 
     def stop(self) -> None:
         with self._lock:
+            stream = self.stream
+            self.stream = None
+        if stream is not None:
+            try:
+                stream.stop()
+                stream.close()
+            except Exception:  # noqa: BLE001
+                log.debug("playback stream stop/close failed; device may already be gone")
+        with self._lock:
+            self.stream = None
             self._buf = np.zeros(0, dtype=np.float32)
             self._pos = 0
             self._generation += 1
@@ -481,12 +664,12 @@ class WavPlayer:
         self.close()
 
 
-def open_player(cfg: AudioConfig, *, wav_path: str | Path | None = None, samplerate: int = 24000):
+def open_player(cfg: AudioConfig, *, wav_path: str | Path | None = None, samplerate: int = 24000, recovery: RecoveryConfig | None = None):
     """Return a live player, or a WavPlayer when `wav_path` is given."""
     if wav_path:
         return WavPlayer(wav_path, samplerate).start(samplerate)
     choice = resolve_output(cfg)
-    player = AudioPlayer(cfg, device=choice.index).start(samplerate)
+    player = AudioPlayer(cfg, device=choice.index, recovery=recovery).start(samplerate)
     log.info("playback started: %s", choice.label)
     return player
 

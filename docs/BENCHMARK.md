@@ -387,3 +387,18 @@ Translation (Qwen 2.5 1.5B, CPU):
 - Urdu→English: not meaningful because STT output was garbage.
 
 Piper default voice is English-only. Optional non-English Piper voices are available via `aivoice download --only tts-extra` (Spanish `es_ES-sharvard-medium`, Urdu `ur_PK-fasih-medium`); set `tts.piper_model_path`/`tts.piper_config_path` accordingly. Verified Urdu synthesis produces audio.
+
+## Denoising WER across SNR levels
+
+`scripts/bench_denoise_wer.py` measures WER (not just waveform RMS) of the
+spectral denoiser on synthetic speech-plus-noise at SNR levels from -10 to +20
+dB. It uses `aivoice.audio.reliability.compute_wer` against a fixed reference
+transcript, and optionally a real faster-whisper transcriber when weights are
+available.
+
+```bash
+uv run python scripts/bench_denoise_wer.py --snr -10 -5 0 5 10 15 20
+```
+
+Each row reports raw vs denoised WER plus per-pass latency, so a regression in
+denoising quality (not just speed) shows up per SNR cell.

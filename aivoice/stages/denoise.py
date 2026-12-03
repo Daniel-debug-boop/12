@@ -181,10 +181,21 @@ class Denoiser:
         # whisper recovers clean speech better than a subtraction stage can.
         if snr < 15.0:
             x = dc_block_highpass(x, sample_rate, self.cfg.highpass_hz)
+            # Noise-adaptive strength: the worse the SNR, the stronger the gate.
+            # At -5 dB or worse we use near-max strength; at 10-15 dB we use the
+            # configured strength. Between, we interpolate.
+            if snr <= 0.0:
+                adaptive_strength = min(float(self.cfg.strength) + 0.2, 0.95)
+            elif snr < 10.0:
+                # Interpolate from (cfg.strength + 0.2) at 0 dB down to
+                # cfg.strength at 10 dB.
+                adaptive_strength = float(self.cfg.strength) + 0.2 * (10.0 - snr) / 10.0
+            else:
+                adaptive_strength = float(self.cfg.strength)
             x = spectral_gate(
                 x,
                 sample_rate,
-                strength=min(float(self.cfg.strength), 0.9),
+                strength=min(adaptive_strength, 0.9),
                 gain_floor=0.3,
             )
         if self.cfg.agc:
