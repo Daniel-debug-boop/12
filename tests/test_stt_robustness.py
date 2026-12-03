@@ -93,39 +93,46 @@ def test_rescue_model_disabled_by_default_when_none():
 
 
 def test_transcribe_uses_rescue_model_path_when_low_confidence(monkeypatch):
-    """When the first pass is low-confidence and rescue_model is set,
-    transcribe() attempts a second pass with the rescue model."""
+    """A low-confidence first pass decodes again with the rescue model.
+
+    The model files are faked, so this must not read the filesystem: gating on
+    downloaded weights made the test pass locally and fail in CI, where
+    `_resolve_model()` raised `ModelMissingError` before any fake decode ran.
+    """
+    created: list[_Model] = []
 
     class _Model:
-        def __init__(self, *, is_rescue: bool = False):
-            self.is_rescue = is_rescue
-            self.calls = []
+        def __init__(self, *a, **k):
+            # The first model built is the primary one, the next is the rescue.
+            self.is_rescue = bool(created)
+            self.calls: list[dict] = []
+            created.append(self)
 
         def transcribe(self, x, **kwargs):
             self.calls.append(kwargs)
-            seg = _FakeSegment("hello", -0.5)
-            info = _FakeInfo("en", 0.95)
-            return [seg], info
+            if self.is_rescue:
+                return [_FakeSegment("rescued transcript", -0.2)], _FakeInfo("en", 0.95)
+            return [_FakeSegment("", -5.0)], _FakeInfo("en", 0.95)
 
     def fake_whisper_model(*a, **k):
         return _Model()
 
     monkeypatch.setattr("faster_whisper.WhisperModel", fake_whisper_model)
+    # Resolve to a name instead of a downloaded directory: no weights needed.
+    monkeypatch.setattr(Transcriber, "_resolve_model", lambda self: "fake-weights")
 
     cfg = SttConfig(
-        model="models/faster-whisper-base.en",
-        rescue_model="models/faster-whisper-small",
+        model="base.en",
+        rescue_model="small",
         rescue_logprob_threshold=-0.9,
     )
     tr = Transcriber(cfg)
     tr.load()
 
-    # Force very low confidence so the rescue path is taken
-    tr._model.transcript_text = ""
-    tr._model.avg_logprob = -5.0
-
     result = tr.transcribe(np.zeros(16000, dtype=np.float32), 16000)
-    assert result is not None
+    assert result.text == "rescued transcript"
+    assert [m.is_rescue for m in created] == [False, True]
+    assert len(created[1].calls) == 1
 
 
 # --------------------------------------------------------------------------- #

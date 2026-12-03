@@ -16,9 +16,17 @@ All notable changes are recorded here. The format follows
   wins and doctor checks exactly the files a download would install.
   `tests/test_download_tiers.py` covers `entry_cpu`, `mid_tier` and
   `gpu_ultra`.
-- **The download manifest follows `MODELS_DIR`.** It was a module-level path, so
-  a download into an overridden models directory still recorded its entries in
-  the default one.
+- **The CI test matrix runs without downloaded weights again.**
+  `test_transcribe_uses_rescue_model_path_when_low_confidence` faked the Whisper
+  engine but not model resolution, so `load()` raised `ModelMissingError` on any
+  machine without `models/faster-whisper-base.en`; it passed locally only
+  because the weights exist there. All four jobs (3.10, 3.11, 3.12, 3.13) were
+  red from the commit that added it. The test now fakes resolution too and
+  asserts the rescue pass actually happened.
+- **The real-model E2E suite skips when its engines are missing.** It gated
+  only on the weight files, so a workspace with the weights and no
+  `llama-cpp-python`/`piper-tts` failed the default suite instead of skipping;
+  the skip condition now also checks the engines the configured stages import.
 
 ### Changed
 

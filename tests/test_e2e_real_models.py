@@ -28,6 +28,25 @@ from aivoice.evaluation import word_error_rate
 from aivoice.metrics import Metrics
 
 
+def _engines_installed(cfg) -> bool:
+    """True when the optional engines the configured stages import exist.
+
+    Downloaded weights alone are not enough to run this suite: the engines live
+    in extras, so a workspace with the weights and no `llama-cpp-python` or
+    `piper-tts` used to fail here instead of skipping.
+    """
+    import importlib.util
+
+    wanted = ["faster_whisper"]
+    if cfg.llm.enabled:
+        wanted.append("llama_cpp")
+    if cfg.tts.backend == "piper":
+        wanted.append("piper")
+    elif cfg.tts.backend == "kokoro":
+        wanted.append("kokoro_onnx")
+    return all(importlib.util.find_spec(name) is not None for name in wanted)
+
+
 def _configured_models_present() -> bool:
     """True when the models this suite uses exist, not every optional artifact.
 
@@ -45,7 +64,7 @@ def _configured_models_present() -> bool:
             paths += [cfg.tts.piper_model_path, cfg.tts.piper_config_path]
         elif cfg.tts.backend == "kokoro":
             paths += [cfg.tts.model_path, cfg.tts.voices_path]
-        return all(cfg.resolve(path).exists() for path in paths if path)
+        return all(cfg.resolve(path).exists() for path in paths if path) and _engines_installed(cfg)
     except Exception:  # noqa: BLE001 - a broken config should skip, not error
         return False
 
@@ -54,7 +73,7 @@ pytestmark = [
     pytest.mark.e2e,
     pytest.mark.skipif(
         not _configured_models_present(),
-        reason="configured models not downloaded; run `aivoice download`",
+        reason="configured models or engines not installed; run `aivoice download` and the matching extras",
     ),
 ]
 
