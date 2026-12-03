@@ -133,7 +133,9 @@ def test_transcribe_uses_rescue_model_path_when_low_confidence(monkeypatch):
 # --------------------------------------------------------------------------- #
 
 def test_resolve_model_known_name():
-    cfg = SttConfig(model="base.en")
+    # Pin the language: auto-detect upgrades base.en to the multilingual small
+    # model whenever that is installed, so this would depend on local weights.
+    cfg = SttConfig(model="base.en", language="en")
     tr = Transcriber(cfg)
     assert tr._resolve_model() == "base.en"
 

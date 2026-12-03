@@ -20,9 +20,9 @@ were executed, not claims copied from an older run.
 | Gate | Result |
 |---|---|
 | `ruff check aivoice tests` | clean |
-| `mypy` | clean, 48 source files |
-| `pytest` with coverage | all pass, 69% total (gate 55%) |
-| `pytest -m e2e` with the real models | 4 passed: WER 0.20, warm pipeline 5.6 s, TTS p95 197 ms, LLM 3.3 s |
+| `mypy` | clean, 49 source files |
+| `pytest` with coverage | all pass, 70.8% total (gate 55%) |
+| `pytest -m e2e` with the real models | 4 passed: WER 0.20 (both), warm pipeline 3.2 s, TTS p95 199 ms, LLM 1.3 s |
 | `aivoice selftest` | passed (4/4) |
 | `aivoice say` -> WAV (English, Spanish voice) | 3.0 s / 2.1 s written at 24 kHz |
 | `aivoice once` (base.en, no VAD) | transcript repaired to `Hello from KlangPipe...` |

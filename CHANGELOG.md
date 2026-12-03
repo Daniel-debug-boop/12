@@ -22,6 +22,26 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- **The denoising benchmark now measures a real WER.** The old
+  `scripts/bench_denoise_wer.py` scored a synthetic tone pattern and, without
+  a Whisper model, substituted fixed hypothesis strings chosen from the input
+  RMS, then printed them as "raw WER" and "denoised WER". It is now a
+  synthetic smoke test (`scripts/smoke_denoise.py`, SNR in/out and latency, no
+  accuracy claim), and `scripts/bench_wer_corpus.py` measures raw-versus-denoised
+  WER on 30 real LibriSpeech utterances with published transcripts
+  (`scripts/fetch_wer_corpus.py`, CC BY 4.0) at -10 to +20 dB SNR with a real
+  faster-whisper model, reporting denoise/STT latency, RTF and RSS. Both
+  scripts refuse to run without the real weights and corpus.
+- **The rescue model is measurable and releasable.** `stt.rescue_cache`
+  (default `true`) keeps the rescue model loaded between uncertain turns;
+  `--set stt.rescue_cache=false` releases it after each rescue pass, trading a
+  reload for its RAM. `scripts/bench_rescue_memory.py` measures first-pass
+  RSS, the growth from the rescue model, cold versus warm rescue latency, both
+  policies and the release on `close()`.
+- **Passthrough mode gets the device watchdog.** It started no health worker,
+  so a USB/Bluetooth loss during a passthrough call was never recovered. The
+  same watchdog now runs there, and `_health_done` is set on every exit so
+  shutdown can wait for it deterministically.
 - **A bare `aivoice download` installs what the config needs.** It always
   fetched the Kokoro backend (354 MB) even with `tts.backend: piper`, and Qwen
   with `llm.enabled: false`. It now uses the same `required_groups()` set

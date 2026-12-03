@@ -7,6 +7,8 @@ then :meth:`recover` is called to verify a fresh stream is opened.
 
 from __future__ import annotations
 
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -494,3 +496,192 @@ def test_run_forever_raises_fatal_after_recovery_exhaustion(monkeypatch):
     pipe._stop.clear()
     pipe._check_health_once()
     assert pipe._fatal == "exhausted"
+
+
+# --------------------------------------------------------------------------- #
+# Repeated failures, simultaneous failure, deadlocks and passthrough recovery
+# --------------------------------------------------------------------------- #
+
+def test_capture_recover_survives_repeated_open_failures(monkeypatch):
+    """The first reopen attempts fail; a later attempt still brings it back."""
+    sd, streams = _make_sd()
+    monkeypatch.setattr("aivoice.audio.io._sd", lambda: sd)
+    calls = {"n": 0}
+
+    def flaky_stream(*a, **k):
+        calls["n"] += 1
+        stream = _FakeStream(fail_on_start=calls["n"] <= 2)
+        streams.append(("input", stream))
+        return stream
+
+    sd.InputStream = flaky_stream
+    cap = AudioCapture(
+        AudioConfig(capture_rate=16000, block_ms=32),
+        lambda frame: None,
+        device=None,
+        recovery=RecoveryConfig(
+            max_consecutive_errors=2,
+            recovery_attempts=3,
+            recovery_backoff_s=0.01,
+            recovery_max_backoff_s=0.05,
+            recovery_max_cycles=2,
+            health_check_interval_s=0.01,
+        ),
+    ).start()
+    for _ in range(3):
+        cap._record_callback_error()
+    assert cap.is_healthy() is False
+
+    cap.recover()
+
+    assert calls["n"] == 4  # original + two failed reopens + one that worked
+    assert cap.is_healthy() is True
+    assert streams[-1][1].started is True
+    cap.stop()
+
+
+def test_capture_recover_raises_after_every_reopen_fails(monkeypatch):
+    cap, _streams, _received = _capture_with_sd(monkeypatch)
+    cap.start()
+    sd, streams = _make_sd()
+
+    def always_fail(*a, **k):
+        stream = _FakeStream(fail_on_start=True)
+        streams.append(("input", stream))
+        return stream
+
+    sd.InputStream = always_fail
+    monkeypatch.setattr("aivoice.audio.io._sd", lambda: sd)
+    cap._healthy = False
+    cap._consecutive_errors = 10
+
+    with pytest.raises(AudioRecoveryError):
+        cap.recover()
+
+    assert len(streams) >= 2  # the reopen attempts are really tried
+    assert all(stream.fail_on_start for _kind, stream in streams)
+    cap.stop()
+
+
+def test_watchdog_recovers_simultaneous_capture_and_playback():
+    pipe = _make_pipe_with_health(capture_healthy=False, player_healthy=False)
+    pipe._stop.clear()
+
+    pipe._check_health_once()
+
+    assert pipe.capture.recovered is True
+    assert pipe.player.recovered is True
+    assert pipe._fatal is None
+    counters = pipe.metrics.counters()
+    assert counters["capture_recovery"] == 1
+    assert counters["playback_recovery"] == 1
+
+
+def test_watchdog_shutdown_during_recovery_is_bounded():
+    """Stopping mid-recovery must not deadlock: the worker exits and is seen."""
+    pipe = _make_pipe_with_health(capture_healthy=False, player_healthy=True)
+    cap = pipe.capture
+    entered = threading.Event()
+    release = threading.Event()
+
+    def slow_recover():
+        entered.set()
+        release.wait(timeout=5.0)
+        cap.recovered = True
+        cap.healthy = True
+
+    cap.recover = slow_recover  # type: ignore[method-assign]
+    worker = threading.Thread(target=pipe._health_worker, daemon=True)
+    worker.start()
+    assert entered.wait(timeout=5.0)
+
+    pipe._stop.set()
+    release.set()
+    worker.join(timeout=5.0)
+
+    assert not worker.is_alive()
+    assert pipe._health_done.is_set()
+
+
+def test_pipeline_stop_is_bounded_while_recovery_runs():
+    pipe = _make_pipe_with_health(capture_healthy=False, player_healthy=True)
+    cap = pipe.capture
+    entered = threading.Event()
+    release = threading.Event()
+
+    def slow_recover():
+        entered.set()
+        release.wait(timeout=5.0)
+        cap.recovered = True
+        cap.healthy = True
+
+    cap.recover = slow_recover  # type: ignore[method-assign]
+    pipe.player.close = lambda: None  # type: ignore[method-assign]
+    worker = threading.Thread(target=pipe._health_worker, daemon=True)
+    worker.start()
+    pipe._threads.append(worker)
+    assert entered.wait(timeout=5.0)
+    threading.Timer(0.2, release.set).start()
+
+    started = time.perf_counter()
+    pipe.stop()
+    elapsed = time.perf_counter() - started
+
+    assert not worker.is_alive()
+    assert elapsed < 3.0
+    assert pipe._health_done.is_set()
+
+
+class _FakeCaptureDevice:
+    def __init__(self, cfg, on_frame, device=None, recovery=None):
+        self.on_frame = on_frame
+
+    def start(self):
+        return self
+
+    def stop(self):
+        return None
+
+    def is_healthy(self):
+        return True
+
+
+class _FakePlayerDevice:
+    def play(self, frame, rate):
+        return None
+
+    def close(self):
+        return None
+
+
+def _passthrough_pipe(monkeypatch, *, recovery_enabled: bool) -> Pipeline:
+    import aivoice.pipeline as pipeline_module
+
+    monkeypatch.setattr(pipeline_module, "AudioCapture", _FakeCaptureDevice)
+    monkeypatch.setattr(
+        pipeline_module, "open_player", lambda *a, **k: _FakePlayerDevice()
+    )
+    cfg = Config()
+    cfg.runtime.mode = "passthrough"
+    cfg.recovery.enabled = recovery_enabled
+    return Pipeline(cfg)
+
+
+def test_passthrough_mode_runs_the_health_watchdog(monkeypatch):
+    pipe = _passthrough_pipe(monkeypatch, recovery_enabled=True)
+
+    pipe.start()
+
+    assert any(th.name == "aivoice-health" for th in pipe._threads)
+    pipe.stop()
+    assert pipe._health_done.is_set()
+    assert not any(th.is_alive() for th in pipe._threads)
+
+
+def test_passthrough_mode_skips_the_watchdog_when_recovery_is_off(monkeypatch):
+    pipe = _passthrough_pipe(monkeypatch, recovery_enabled=False)
+
+    pipe.start()
+
+    assert not any(th.name == "aivoice-health" for th in pipe._threads)
+    pipe.stop()

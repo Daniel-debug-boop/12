@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from aivoice import download
@@ -163,3 +165,105 @@ def test_doctor_and_download_select_the_same_artifacts(monkeypatch, tier: str) -
         assert checked == _dests(only=group, tier=tier)
     checked = [name for name, _ok, _msg in download.verify_models(tier=tier)]
     assert checked == _dests(tier=tier)
+
+
+CONFIG_CASES = (
+    "piper",
+    "kokoro",
+    "llm-off",
+    "tts-off",
+    "energy-vad",
+    "passthrough",
+)
+
+
+def _config_case(name: str) -> Config:
+    cfg = Config()
+    if name == "kokoro":
+        cfg.tts.backend = "kokoro"
+    elif name == "llm-off":
+        cfg.llm.enabled = False
+    elif name == "tts-off":
+        cfg.tts.enabled = False
+    elif name == "energy-vad":
+        cfg.vad.backend = "energy"
+    elif name == "passthrough":
+        cfg.runtime.mode = "passthrough"
+    return cfg
+
+
+@pytest.mark.parametrize("name", CONFIG_CASES)
+@pytest.mark.parametrize("tier", TIERS)
+def test_doctor_download_and_support_agree_for_every_config(
+    name: str, tier: str, tmp_path, monkeypatch
+) -> None:
+    models = tmp_path / "models"
+    monkeypatch.setattr(download, "MODELS_DIR", models)
+    monkeypatch.setattr("aivoice.hardware.detect_hardware", lambda: _hardware(tier))
+    cfg = _config_case(name)
+    groups = required_groups(cfg)
+    expected = [a.dest for a in select_artifacts(groups=groups, tier=tier)]
+
+    # doctor checks exactly the selection
+    assert [n for n, _ok, _msg in download.verify_models(groups, tier=tier)] == expected
+
+    # download installs exactly the selection
+    seen: list[str] = []
+    monkeypatch.setattr(
+        download, "download_one", lambda artifact, **kw: seen.append(artifact.dest)
+    )
+    manifest = download.download_all(groups=groups, tier=tier)
+    assert seen == expected
+    assert set(manifest) == set(expected)
+
+    # support reports the same set as present once it exists
+    assert download.models_present(cfg, tier=tier) is (not expected)
+    for dest in expected:
+        path = models / dest
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x")
+    assert download.models_present(cfg, tier=tier) is True
+
+
+def test_custom_models_dir_keeps_its_own_manifest(tmp_path, monkeypatch) -> None:
+    models = tmp_path / "custom" / "models"
+    artifact = _local_artifact(tmp_path, "one", group="stt")
+    monkeypatch.setattr(download, "MODELS_DIR", models)
+    monkeypatch.setattr(download, "ARTIFACTS", (artifact,))
+    monkeypatch.setattr(download, "required_groups", lambda cfg: {"stt"})
+
+    manifest = download.download_all(tier="entry_cpu")
+
+    saved = models / "manifest.json"
+    assert saved.exists()
+    assert set(manifest) == {artifact.dest}
+    assert (models / artifact.dest).exists()
+    data = json.loads(saved.read_text(encoding="utf-8"))
+    assert set(data) == {artifact.dest}
+    assert data[artifact.dest]["sha256"] is None
+    # A second run reuses the record instead of downloading again.
+    assert download.download_all(tier="entry_cpu") == manifest
+
+
+def test_explicit_tier_override_on_gpu_hardware_uses_the_lower_tier(
+    tmp_path, monkeypatch
+) -> None:
+    artifacts = (
+        _local_artifact(tmp_path, "shared"),
+        _local_artifact(tmp_path, "cpu", tiers=frozenset({"entry_cpu"})),
+        _local_artifact(tmp_path, "mid", tiers=frozenset({"mid_tier"})),
+        _local_artifact(tmp_path, "gpu", tiers=frozenset({"gpu_ultra"})),
+    )
+    monkeypatch.setattr(download, "MODELS_DIR", tmp_path / "models")
+    monkeypatch.setattr(download, "ARTIFACTS", artifacts)
+    monkeypatch.setattr(
+        "aivoice.hardware.detect_hardware", lambda: _hardware("gpu_ultra")
+    )
+    seen: list[str] = []
+    monkeypatch.setattr(
+        download, "download_one", lambda artifact, **kw: seen.append(artifact.dest)
+    )
+
+    download.download_all(only="llm", tier="entry_cpu")
+
+    assert seen == ["shared.bin", "cpu.bin"]

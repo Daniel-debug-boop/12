@@ -96,6 +96,65 @@ reopens the stream with backoff. If `recovery_max_cycles` cycles are exhausted,
 restart. Both capture and playback recover independently, so a single device
 loss does not take down the other.
 
+
+## Rescue model: measured cost and memory policy
+
+The second-pass rescue model is only useful if its cost is known. On real
+weights (`scripts/bench_rescue_memory.py`):
+
+| Measurement | Value |
+|---|---|
+| First-pass model | `faster-whisper-base.en` (4.92 s clip) |
+| Rescue model | `faster-whisper-small` |
+| First pass, warm | 946 ms |
+| Rescue, cold (load + decode) | 3527 ms |
+| Rescue, warm | 2039 ms |
+| RSS baseline | 90 MB |
+| RSS with the first model | 700 MB |
+| RSS with the rescue model | 2127 MB (+1426 MB) |
+| RSS after `close()` | 3173 MB (references dropped; the allocator kept pages) |
+
+Policy measured on both settings: `rescue_cache=false` leaves the rescue model unloaded after the pass (RSS 2254 -> 2809 MB), `rescue_cache=true` keeps it loaded (RSS 2809 -> 3173 MB). `close()` dropped both model references on every run. Measured on Linux-4.19.0-gvisor-x86_64-with-glibc2.39, 4 vCPU, INT8, 4 threads.
+
+`stt.rescue_cache` picks the policy. `true` (default) loads the rescue model on
+the first uncertain turn and keeps it for the rest of the call: no reload, but
+its RSS is held. `false` closes it right after each rescue pass, so the next
+uncertain turn pays the load again:
+
+```bash
+aivoice run --set stt.rescue_cache=false
+```
+
+Both policies drop the model reference on `Transcriber.close()`, which the
+pipeline calls in `stop()` (`first_model_released` / `rescue_released` in the
+JSON report). RSS after close may stay above baseline when the allocator keeps
+freed pages; the script prints what it measured, not a hoped-for number.
+
+## What still needs real hardware
+
+Covered by `tests/test_audio_recovery.py` with mocked sounddevice: callback
+status errors tripping the health threshold, reopen retry/backoff, exhaustion
+raising `AudioRecoveryError`, simultaneous capture and playback failure,
+repeated reopen failures followed by success, watchdog shutdown mid-recovery,
+bounded `Pipeline.stop()`, and the passthrough watchdog.
+
+Not reproducible without devices, so these remain manual hardware checks:
+
+* a real PortAudio/CoreAudio/WASAPI stream surviving an OS-level device
+  disappearance (USB unplug, Bluetooth profile switch, PulseAudio/PipeWire
+  server restart);
+* the reopen actually reattaching to a device whose PortAudio index changed;
+* VB-CABLE on Windows 11 (virtual mic playback and capture);
+* real dropouts while the capture callback is late under load (the release
+  `overrun`/`input overflow` status codes).
+
+## Watchdog in passthrough mode
+
+Passthrough used to start no health worker, so losing the device mid-call was
+never recovered. It now starts the same watchdog (unless
+`recovery.enabled=false`) and `_health_done` is set on every exit path, so
+shutdown does not wait on a guess.
+
 See `tests/test_audio_recovery.py` for coverage: healthy/unhealthy states,
 reopen, exhaustion, simultaneous capture+playback failure, and watchdog
 shutdown/restart/exhaustion.

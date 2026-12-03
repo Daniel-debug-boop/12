@@ -366,13 +366,17 @@ class Pipeline:
         operator can restart.
         """
         interval = self._recovery.health_check_interval_s
-        while not self._stop.is_set():
-            if self._stop.wait(interval):
-                return
-            if self._fatal:
-                return
-            self._check_health_once()
-        self._health_done.set()
+        try:
+            while not self._stop.is_set():
+                if self._stop.wait(interval):
+                    return
+                if self._fatal:
+                    return
+                self._check_health_once()
+        finally:
+            # Always observable, including the early returns above, so shutdown
+            # can wait for the watchdog instead of guessing.
+            self._health_done.set()
 
     def _on_profile(self, name: str, window: str, applied: dict) -> None:
         log.info("auto profile -> %s (%s)", name, window or "no window")
@@ -863,6 +867,14 @@ class Pipeline:
                 device=resolve_input(self.cfg.audio).index,
                 recovery=self._recovery,
             ).start()
+        # A passthrough call still loses its device mid-call (USB unplug,
+        # Bluetooth dropout), so the same watchdog recovers capture and playback.
+        if self._recovery.enabled:
+            th = threading.Thread(
+                target=self._health_worker, name="aivoice-health", daemon=True
+            )
+            th.start()
+            self._threads.append(th)
         return self
 
     # ------------------------------------------------------------------ #

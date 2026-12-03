@@ -396,6 +396,11 @@ class Transcriber:
                 if r2 is not None and (not first.text or r2.avg_logprob > first.avg_logprob or (not first.text and r2.text)):
                     log.info("STT rescue: %r -> %r (lp %.2f -> %.2f)", first.text[:40], r2.text[:40], first.avg_logprob, r2.avg_logprob)
                     r2.latency_ms = first.latency_ms + r2.latency_ms
+                    if not self.cfg.rescue_cache:
+                        # Memory-conscious policy: give the rescue model's RAM
+                        # back now (r2 holds a plain Transcript, not the model)
+                        # and pay the reload on the next uncertain turn.
+                        self.close_rescue()
                     return r2
             except Exception as exc:  # noqa: BLE001
                 log.warning("STT rescue pass failed: %s", exc)

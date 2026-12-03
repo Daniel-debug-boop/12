@@ -173,6 +173,11 @@ class SttConfig:
     # extra latency. Leave None to disable.
     rescue_model: str | None = "models/faster-whisper-small"
     rescue_logprob_threshold: float = -0.9
+    # Keep the rescue model loaded between rescues (default) or release it right
+    # after a rescue pass. Caching avoids a model reload (seconds + ~500 MB)
+    # on the next uncertain turn but holds that RAM for the whole call;
+    # `--set stt.rescue_cache=false` trades the reload for the memory.
+    rescue_cache: bool = True
 
 
 @dataclass

@@ -230,7 +230,7 @@ regression that would make the product unsellable does.
 
 | Metric | SLO target | Gate (fails the run) | Reference |
 |---|---|---|---|
-| Transcription + rewrite accuracy | WER ≤ 0.20 on the golden clip | WER ≤ 0.35 | no recorded run yet — the job needs the model weights |
+| Transcription + rewrite accuracy | WER ≤ 0.20 on the golden clip | WER ≤ 0.35 | 0.20 measured 2026-12-03 (TTS→STT round trip and the whole-file pipeline, `base.en` INT8; `logs/e2e-report.json`) |
 | TTS latency, one clause | p95 ≤ 800 ms | p95 ≤ 2500 ms | p95 424 ms (bench, above) |
 | Whole-file pipeline (golden WAV) | ≤ 8 s | ≤ 20 s | ~4 s composed from the stage p95s, for ~8.5 s of input |
 | First-audio latency on a live call | p95 ≤ 2.5 s (rewrite turn) | not gated — needs a microphone | ~2.1–3.1 s (estimate, below) |
@@ -388,17 +388,49 @@ Translation (Qwen 2.5 1.5B, CPU):
 
 Piper default voice is English-only. Optional non-English Piper voices are available via `aivoice download --only tts-extra` (Spanish `es_ES-sharvard-medium`, Urdu `ur_PK-fasih-medium`); set `tts.piper_model_path`/`tts.piper_config_path` accordingly. Verified Urdu synthesis produces audio.
 
-## Denoising WER across SNR levels
+## Denoising: measured WER on real speech
 
-`scripts/bench_denoise_wer.py` measures WER (not just waveform RMS) of the
-spectral denoiser on synthetic speech-plus-noise at SNR levels from -10 to +20
-dB. It uses `aivoice.audio.reliability.compute_wer` against a fixed reference
-transcript, and optionally a real faster-whisper transcriber when weights are
-available.
+`scripts/bench_wer_corpus.py` measures what a word error rate is supposed to
+measure: real recordings with published transcripts, decoded by a real
+faster-whisper model, with and without the spectral denoiser. It refuses to run
+without the weights or the corpus; there is no synthetic stand-in.
 
 ```bash
-uv run python scripts/bench_denoise_wer.py --snr -10 -5 0 5 10 15 20
+python scripts/fetch_wer_corpus.py --dest content/wer_corpus   # real corpus
+python -m aivoice download --only stt                          # real weights
+python scripts/bench_wer_corpus.py --corpus content/wer_corpus \
+    --model models/faster-whisper-base.en --json logs/wer.json
 ```
 
-Each row reports raw vs denoised WER plus per-pass latency, so a regression in
-denoising quality (not just speed) shows up per SNR cell.
+Corpus: LibriSpeech dev-clean (Panayotov et al., 2015), 30 utterances with the
+published transcripts, CC BY 4.0, fetched on demand and never redistributed.
+Noise: deterministic seeded noise, not recorded noise, mixed at the target SNR;
+the measured SNR of each cell is printed next to the target. STT: faster-whisper
+base.en INT8. The language is pinned to `en` because with `language: auto` the
+transcriber upgrades base.en to the multilingual small model when it is
+installed, which would report a model that did not decode the audio.
+
+| Condition | Measured SNR | Ref words | Raw WER | Denoised WER | Delta | Denoise ms | STT raw ms | STT den ms | RTF (den) |
+|---|---|---|---|---|---|---|---|---|---|
+| clean (no noise) | - | 516 | 0.031 | 0.035 | -0.004 | 0.6 | 639 | 651 | 0.125 |
+| -10 dB | -9.64 dB | 516 | 0.952 | 0.922 | +0.029 | 13.9 | 2122 | 1947 | 0.373 |
+| -5 dB | -5.00 dB | 516 | 0.717 | 0.671 | +0.047 | 12.0 | 1074 | 915 | 0.175 |
+| +0 dB | +0.00 dB | 516 | 0.362 | 0.360 | +0.002 | 12.0 | 1184 | 1200 | 0.230 |
+| +5 dB | +5.00 dB | 516 | 0.194 | 0.202 | -0.008 | 15.3 | 1766 | 1770 | 0.339 |
+| +10 dB | +10.00 dB | 516 | 0.132 | 0.124 | +0.008 | 13.3 | 2559 | 2524 | 0.484 |
+| +15 dB | +15.00 dB | 516 | 0.085 | 0.070 | +0.016 | 0.7 | 1882 | 1871 | 0.359 |
+| +20 dB | +20.00 dB | 516 | 0.054 | 0.056 | -0.002 | 0.6 | 754 | 816 | 0.156 |
+
+Measured on Linux-4.19.0-gvisor-x86_64-with-glibc2.39, 4 vCPU, spectral denoiser strength 0.8, 30 utterances / 156.49 s of real speech, model `faster-whisper-base.en` (language pinned to `en`). Process RSS: 83 MB before the model, 873 MB peak. Latency here is a contended shared VM, not a laptop.
+
+WER is micro-averaged (total word errors over total reference words), so the
+longer utterances weigh more. A cell with few words is noisy; the reference-word
+column shows how much evidence backs each row.
+
+### Synthetic smoke test (no accuracy claim)
+
+`scripts/smoke_denoise.py` feeds a harmonic tone pattern through the denoiser and
+reports measured SNR in and out plus latency. It has no transcript, so it says
+nothing about speech accuracy. The previous `scripts/bench_denoise_wer.py` was
+removed: without a model it invented "raw" and "denoised" transcripts from the
+input RMS and printed them as WER.
