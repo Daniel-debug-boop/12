@@ -1,18 +1,28 @@
 # Windows 11 Guide
 
-> **Status:** native Windows audio routing is implemented in
-> `aivoice/audio/windows_io.py` and exercised by `tests/test_windows_io.py`,
-> but it has **not** been verified on real Windows 11 hardware in this
-> repository. The fully-tested path remains **WSL2 (Ubuntu 24.04)**. Treat
-> native Windows as a best-effort, community-validated option and report
-> problems with `aivoice support` output.
+> **Status (2026-12-03):** native Windows audio routing is implemented in
+> `aivoice/audio/windows_io.py` and covered by `tests/test_windows_io.py`,
+> but it has **not** been verified on real Windows 11 hardware with VB-CABLE.
+> The fully-tested path remains **WSL2 (Ubuntu 24.04)**. Treat native Windows
+> as a best-effort, community-validated option and report problems with
+> `aivoice support` output.
+>
+> The free h2.nexus 15-minute Windows tier (https://h2.nexus/cli) was tried.
+> It only offers **Windows Server 2012 R2** (not Windows 11) as a
+> browser-streamed VNC desktop with **no audio hardware**, and its VNC canvas
+> cannot be driven non-interactively. It therefore cannot exercise PortAudio
+> capture/playback or VB-CABLE. See
+> [Verification status](#verification-status) for exactly what was and was not
+> checked.
 
 ## What works today
 
 - Python 3.10-3.13 on Windows (CPython from python.org or the Microsoft Store).
 - `aivoice once in.wav -o out.wav` (file processing needs no audio server).
 - `aivoice say`, `aivoice bench`, `aivoice doctor`, `aivoice download`.
-- Device enumeration and VB-CABLE detection via `aivoice.audio.windows_io`.
+- Device enumeration and VB-CABLE detection code paths in
+  `aivoice.audio.windows_io` (unit-tested with synthetic device lists; not yet
+  run against a real PortAudio device table).
 - The first-run wizard: `aivoice setup --simulate --non-interactive` on a
   headless box.
 
@@ -24,6 +34,76 @@
 
 If you need guaranteed live audio today, use **WSL2** (see
 `docs/TROUBLESHOOTING.md`).
+
+## Verification status
+
+Recorded 2026-12-03. This is the current state, not a pass badge.
+
+| Check | Result |
+|---|---|
+| `pytest tests/test_windows_io.py` (Linux, mocked `sounddevice`) | **5 passed** |
+| Import `windows_io` on Windows | **not run** |
+| `aivoice devices` on Windows 11 | **not run** |
+| `windows_io.diagnose()` sees VB-CABLE | **not run** |
+| Live mic -> process -> `CABLE Input` playback | **not run** |
+| Discord/Zoom/Teams sees `CABLE Output` as the mic | **not run** |
+| `scripts/install_windows.ps1` end to end | **not run** |
+
+What was tried: the h2.nexus free tier booted Windows Server 2012 R2 and
+its desktop was visible, but none of the "not run" rows could be executed.
+It is not Windows 11, the ephemeral VM has no audio devices for VB-CABLE to
+route, and the browser VNC canvas does not accept scripted input. That is a
+limitation of the test environment, not evidence that the Windows code is
+broken.
+
+To close the "not run" rows, run the procedure below on a real Windows 11
+machine and replace them with the output.
+
+## How to verify on real Windows 11 (about 10 minutes)
+
+On a Windows 11 machine with Python 3.10-3.13 and VB-CABLE installed and
+rebooted, run in PowerShell:
+
+```powershell
+# 1. Import and versions (no audio hardware needed)
+python -c "import aivoice, sounddevice; print('aivoice', aivoice.__version__, '| sounddevice', sounddevice.__version__)"
+
+# 2. Platform and device detection
+python -c "from aivoice.audio import windows_io as w; import json; print(json.dumps(w.diagnose(), indent=2))"
+
+# 3. CLI wiring
+aivoice devices
+aivoice doctor
+aivoice route status
+```
+
+Expected on a correct install:
+
+- `diagnose()` reports `"platform": "win32"` and `"is_windows": true`.
+- `input_devices` and `output_devices` are non-empty.
+- `vb_cable.input.name` contains `CABLE Output` and
+  `vb_cable.output.name` contains `CABLE Input`.
+- `aivoice doctor` prints the `vb-cable` row as detected (not "not found").
+- `aivoice route status` prints the VB-CABLE instructions.
+
+Then verify audio actually flows:
+
+```powershell
+# 4. Render a file (works with no cable)
+aivoice say "windows cable test" -o cable-test.wav
+
+# 5. Play it into the cable and confirm the device used
+python -c "import soundfile as sf, sounddevice as sd; from aivoice.audio import windows_io as w; d = w.find_vb_cable(); data, sr = sf.read('cable-test.wav', dtype='float32'); sd.play(data, sr, device=d['output']['index']); sd.wait(); print('played into', d['output']['name'])"
+Alternatively, play live with the output device selected:
+aivoice --set "audio.output_device=CABLE Input (VB-Audio Virtual Cable)" say "windows cable test"
+```
+
+6. In Discord -> Settings -> Voice & Video, set Input Device to
+   `CABLE Output (VB-Audio Virtual Cable)` and use "Let's Check" to confirm
+   the test sentence is heard.
+
+Record each result in the table. If a row fails, capture `aivoice support` and
+open an issue with the Windows build, Python and driver versions.
 
 ## Prerequisites
 
