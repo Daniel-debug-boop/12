@@ -1,17 +1,25 @@
 """Resumable, checksum-verified model downloader.
 
-Download footprint (decimal units, matching `aivoice download`):
-    Mid-tier CPU default: 2.4 GB (2.2 GiB)
+Download footprint (decimal units, matching `aivoice download`, which
+installs the groups the active config needs -- the same set `aivoice doctor`
+verifies):
+
+    Mid-tier CPU, default Piper config: 2.0 GB (1.9 GiB), 20 files
         Qwen 2.5 1.5B Q4_K_M  1.1 GB  (default LLM, ungated, Apache-2.0)
         Whisper small         486 MB  (multilingual fallback/Urdu)
-        Kokoro fp32 + voices  354 MB  (optional backend, downloaded by default)
         Whisper base.en       148 MB  (default STT; better noisy accuracy)
         Whisper base          148 MB  (multilingual auto-detect/translation)
         Whisper tiny           78 MB  (low-power fallback)
         Piper voice + config   63 MB  (default TTS, ~10x faster on CPU)
         Silero VAD int8       0.6 MB
-    Entry CPU: 1.8 GB (Qwen 0.5B 469 MB instead of 1.5B).
-    GPU ultra: 5.0 GB (Qwen 3B 2.0 GB + Whisper large-v3-turbo 1.6 GB).
+    Entry CPU: 1.4 GB (Qwen 0.5B 469 MB instead of 1.5B).
+    GPU ultra: 4.7 GB (Qwen 3B 2.0 GB + Whisper large-v3-turbo 1.6 GB).
+    `tts.backend: kokoro` swaps Piper's 63 MB for the 354 MB Kokoro pair:
+    2.3 GB mid-tier, 1.7 GB entry, 4.9 GB GPU. `aivoice download --only
+    kokoro` fetches it without a config change.
+    A disabled backend is never fetched: `llm.enabled: false` drops Qwen,
+    `tts.enabled: false` drops TTS, a non-Silero VAD drops the VAD file, and
+    `runtime.mode: passthrough` downloads nothing at all.
     Optional: `--only stt-extra` small.en 486 MB, `--only tts-extra`
     Spanish + Urdu voices 142 MB.
 
@@ -31,11 +39,10 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import PROJECT_ROOT
+from .config import PROJECT_ROOT, Config, load_config
 from .errors import ModelMissingError
 
 MODELS_DIR = PROJECT_ROOT / "models"
-MANIFEST = MODELS_DIR / "manifest.json"
 
 # All shipped model weights are MIT/Apache-2.0 (or CC0 for Piper); no separate
 # terms acknowledgment is required.
@@ -213,20 +220,27 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def _manifest_path() -> Path:
+    # Resolved per call so an overridden MODELS_DIR keeps its own manifest.
+    return MODELS_DIR / "manifest.json"
+
+
 def _load_manifest() -> dict:
-    if MANIFEST.exists():
+    path = _manifest_path()
+    if path.exists():
         try:
-            return json.loads(MANIFEST.read_text(encoding="utf-8"))
+            return json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return {}
     return {}
 
 
 def _save_manifest(data: dict) -> None:
-    MANIFEST.parent.mkdir(parents=True, exist_ok=True)
-    tmp = MANIFEST.with_suffix(".tmp")
+    path = _manifest_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    os.replace(tmp, MANIFEST)
+    os.replace(tmp, path)
 
 
 def _progress(done: int, total: int, label: str, last: list[float]) -> None:
@@ -333,6 +347,53 @@ def download_one(art: Artifact, *, force: bool = False, verify: bool = False,
     raise ModelMissingError(f"failed to download {art.name}")
 
 
+def required_groups(cfg: Config) -> set[str]:
+    """Model groups the active config needs (`aivoice download`, doctor)."""
+    groups: set[str] = set()
+    if cfg.runtime.mode != "passthrough":
+        groups.add("stt")
+        if cfg.vad.backend == "silero":
+            groups.add("vad")
+        if cfg.llm.enabled:
+            groups.add("llm")
+    if cfg.runtime.mode != "passthrough" and cfg.tts.enabled:
+        if cfg.tts.backend == "piper":
+            groups.add("tts")
+        elif cfg.tts.backend == "kokoro":
+            groups.add("kokoro")
+    return groups
+
+
+def select_artifacts(
+    *,
+    only: str | None = None,
+    groups: set[str] | None = None,
+    tier: str | None = None,
+) -> tuple[Artifact, ...]:
+    """The artifacts a download installs and doctor verifies for one tier.
+
+    ``only`` selects one group and ``groups`` several; neither selects every
+    group. The hardware tier always filters (an explicit ``tier`` overrides
+    detection), so ``--only llm`` on a CPU box still never fetches the GPU-only
+    Qwen 3B weights.
+    """
+    from .hardware import detect_hardware
+
+    if tier is None:
+        tier = detect_hardware().tier
+    if only is not None:
+        wanted: set[str] = {only}
+    elif groups is not None:
+        wanted = set(groups)
+    else:
+        wanted = {art.group for art in ARTIFACTS}
+    return tuple(
+        art
+        for art in ARTIFACTS
+        if art.group in wanted and (art.tiers is None or tier in art.tiers)
+    )
+
+
 def download_all(
     *,
     only: str | None = None,
@@ -340,26 +401,36 @@ def download_all(
     verify: bool = False,
     root: str | Path | None = None,
     tier: str | None = None,
+    groups: set[str] | None = None,
     progress_cb=None,
 ) -> dict:
+    """Download the model files this install needs; return the manifest.
+
+    ``aivoice download`` passes the groups its config needs (``groups``); a bare
+    call here reads the active config for them, so a Piper config never fetches
+    the 354 MB Kokoro backend and ``llm.enabled: false`` never fetches Qwen.
+    ``only`` forces one group and ignores ``groups``; a config that needs no
+    model files (``runtime.mode: passthrough``) downloads nothing.
+    """
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     if only == "chatterbox":
         print("Chatterbox TTS is installed via pip, not downloaded here.")
         print("  pip install chatterbox-tts   (GPU recommended; model auto-downloads on first use)")
         return {}
-    from .hardware import detect_hardware as _dh
-
-    if tier is None:
-        tier = _dh().tier
-    selected = [
-        a for a in ARTIFACTS
-        if (a.group == only or (only is None and a.group in ("stt", "vad", "llm", "tts", "kokoro")))
-        and (only is not None or (a.tiers is None or tier in a.tiers))
-    ]
+    if only is None and groups is None:
+        groups = required_groups(load_config())
+    selected = select_artifacts(only=only, groups=groups, tier=tier)
     if not selected:
-        raise ModelMissingError(
-            f"unknown group {only!r}", hint="choose stt|vad|llm|tts|kokoro"
-        )
+        if only is not None:
+            known = "|".join(sorted({a.group for a in ARTIFACTS}))
+            raise ModelMissingError(f"unknown group {only!r}", hint=f"choose {known}")
+        if groups:
+            raise ModelMissingError(
+                f"no artifacts for groups {sorted(groups)}",
+                hint="download one explicitly with --only <group>",
+            )
+        print("this config needs no model files; nothing to download")
+        return {}
     total = sum(a.size for a in selected)
     print(f"models -> {MODELS_DIR}  ({len(selected)} files, {_human(total)})")
     manifest = _load_manifest()
@@ -388,15 +459,12 @@ def verify_models(
 ) -> list[tuple[str, bool, str]]:
     """Return (file, ok, message) for doctor/selftest.
 
-    Pass ``tier`` to check only the artifacts ``download_all`` installs on that
-    hardware tier, so doctor does not warn about GPU-only weights on a CPU box.
+    Selection comes from ``select_artifacts``, so doctor checks exactly the
+    artifacts ``aivoice download`` installs for the same groups and tier and does
+    not warn about GPU-only weights on a CPU box.
     """
     out: list[tuple[str, bool, str]] = []
-    for art in ARTIFACTS:
-        if groups is not None and art.group not in groups:
-            continue
-        if tier is not None and art.tiers is not None and tier not in art.tiers:
-            continue
+    for art in select_artifacts(groups=groups, tier=tier):
         dest = MODELS_DIR / art.dest
         if not dest.exists():
             out.append(
@@ -429,8 +497,19 @@ def verify_models(
     return out
 
 
-def models_present() -> bool:
-    return all((MODELS_DIR / a.dest).exists() for a in ARTIFACTS)
+def models_present(cfg: Config | None = None, *, tier: str | None = None) -> bool:
+    """True when every file a bare `aivoice download` installs is here.
+
+    ``cfg`` supplies the groups (default: the active config) and ``tier`` the
+    hardware tier (default: detected), so `aivoice support` does not count the
+    GPU-only turbo weights or an unselected backend as required.
+    """
+    if cfg is None:
+        cfg = load_config()
+    return all(
+        (MODELS_DIR / a.dest).exists()
+        for a in select_artifacts(groups=required_groups(cfg), tier=tier)
+    )
 
 
 def disk_free_gb() -> float:
@@ -443,5 +522,7 @@ __all__ = [
     "download_all",
     "download_one",
     "models_present",
+    "required_groups",
+    "select_artifacts",
     "verify_models",
 ]

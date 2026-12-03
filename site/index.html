@@ -239,7 +239,7 @@ scanned 37 file(s) · 4.2 MB · 1,204 transcript(s)
             <p class="eyebrow eyebrow--cream">Before anything loads</p>
             <h3>Free VRAM is a gate, not a guess.</h3>
             <p>
-              Qwen 2.5 1.5B Q4_K_M is 1.1 GB of weights; Kokoro-82M adds 354 MB.
+              Qwen 2.5 1.5B Q4_K_M is 1.1 GB of weights; Kokoro-82M is 354 MB.
               KlangPipe compares the model footprint plus headroom against free
               VRAM and free RAM before it offloads a layer. Tight headroom keeps
               the stage on CPU instead of thrashing.
@@ -294,8 +294,9 @@ scanned 37 file(s) · 4.2 MB · 1,204 transcript(s)
         </ol>
 
         <p class="install__note reveal">
-          Models are about 2.4 GB on a mid-tier CPU and stay on your disk
-          (Kokoro is part of that and only loads when selected). The core is MIT;
+          Models are about 2.0 GB on a mid-tier CPU with the default Piper
+          backend and stay on your disk (selecting Kokoro swaps Piper's 63 MB
+          for 354 MB). The core is MIT;
           the default Piper engine is GPL-3.0 — see <code>docs/LEGAL.md</code>.
         </p>
       </section>

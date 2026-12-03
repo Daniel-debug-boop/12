@@ -214,8 +214,9 @@ Kokoro ONNX:     beb0d1848dee9a49da392cc3df26958d46cfa35d321edf434f52949153f0df3
 Voices:          bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d
 ```
 
-If you have **disk space issues** (a default download is 2.4 GB), `--only`
-takes one group at a time; there is no comma-separated form:
+If you have **disk space issues** (a default Piper config downloads 2.0 GB;
+`tts.backend: kokoro` swaps Piper's 63 MB for 354 MB), `--only` takes one
+group at a time; there is no comma-separated form:
 
 ```bash
 python -m aivoice download --only vad

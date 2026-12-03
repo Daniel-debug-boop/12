@@ -4,8 +4,9 @@ import json
 from types import SimpleNamespace
 
 from aivoice import cli
-from aivoice.cli import _checked_python_packages, _required_model_groups, _routing_checks
+from aivoice.cli import _checked_python_packages, _routing_checks
 from aivoice.config import Config
+from aivoice.download import required_groups
 
 
 def _checks(cfg, *, sinks, sources, default_sink):
@@ -68,11 +69,11 @@ def test_doctor_warns_when_assistant_uses_its_own_virtual_mic():
 
 def test_doctor_model_checks_follow_the_selected_tts_backend():
     cfg = Config()
-    assert "tts" in _required_model_groups(cfg)
-    assert "kokoro" not in _required_model_groups(cfg)
+    assert "tts" in required_groups(cfg)
+    assert "kokoro" not in required_groups(cfg)
 
     cfg.tts.backend = "kokoro"
-    groups = _required_model_groups(cfg)
+    groups = required_groups(cfg)
     assert "kokoro" in groups
     assert "tts" not in groups
 
@@ -81,7 +82,7 @@ def test_passthrough_doctor_does_not_require_model_assets():
     cfg = Config()
     cfg.runtime.mode = "passthrough"
 
-    assert _required_model_groups(cfg) == set()
+    assert required_groups(cfg) == set()
 
 
 def test_doctor_checks_only_the_selected_optional_tts_and_stt_packages():

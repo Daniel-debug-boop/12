@@ -4,6 +4,36 @@ All notable changes are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`--only` no longer bypasses the hardware tier.** `download_all()` applied
+  tier filtering only when `--only` was omitted, so `aivoice download --only llm`
+  fetched the GPU-only Qwen 3B weights on a CPU box and `--only stt` fetched
+  Whisper large-v3-turbo. Both `aivoice download` and `aivoice doctor` now
+  select through one `select_artifacts()` path, so an explicit `--tier` still
+  wins and doctor checks exactly the files a download would install.
+  `tests/test_download_tiers.py` covers `entry_cpu`, `mid_tier` and
+  `gpu_ultra`.
+- **The download manifest follows `MODELS_DIR`.** It was a module-level path, so
+  a download into an overridden models directory still recorded its entries in
+  the default one.
+
+### Changed
+
+- **A bare `aivoice download` installs what the config needs.** It always
+  fetched the Kokoro backend (354 MB) even with `tts.backend: piper`, and Qwen
+  with `llm.enabled: false`. It now uses the same `required_groups()` set
+  `aivoice doctor` verifies: the default Piper config fetches 2.0 GB on a
+  mid-tier CPU (1.4 GB entry, 4.6 GB GPU), and selecting Kokoro swaps Piper's
+  63 MB for 354 MB. `--only` still forces one group, and a passthrough config
+  downloads nothing.
+- **`aivoice support` reports model presence for this install.**
+  `models_present()` required the GPU-only turbo weights and an unselected TTS
+  backend, so a working CPU install reported `models_present: false`. It now
+  checks the config's groups on the detected tier.
+
 ## [1.4.1] - 2026-12-03
 
 ### Fixed

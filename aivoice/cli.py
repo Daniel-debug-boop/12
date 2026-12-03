@@ -13,7 +13,7 @@
     aivoice route on|off|status manage the PulseAudio virtual mic
     aivoice profile             detect the active app / latency profile
     aivoice packs list|install|use|remove  language/accent packs
-    aivoice download            fetch default models (2.4 GB on a mid-tier CPU)
+    aivoice download            fetch the models this config needs (2.0 GB on a mid-tier CPU)
     aivoice config              print effective configuration
     aivoice glossary            inspect the business glossary
     aivoice glossary suggest    mine saved transcripts for near-miss terms
@@ -612,7 +612,7 @@ def cmd_route(args) -> int:
 
 
 def cmd_download(args) -> int:
-    from .download import download_all
+    from .download import download_all, required_groups
 
     try:
         download_all(
@@ -620,6 +620,9 @@ def cmd_download(args) -> int:
             force=args.force,
             verify=args.verify,
             tier=getattr(args, "tier", None),
+            # --only is an explicit override for one group; a bare download
+            # installs exactly what this config needs (`--config`, `--set`).
+            groups=None if args.only is not None else required_groups(_cfg(args)),
         )
     except AIVoiceError as exc:
         return _fail(exc)
@@ -1106,22 +1109,6 @@ def _routing_checks(
     return rows
 
 
-def _required_model_groups(cfg: Config) -> set[str]:
-    groups: set[str] = set()
-    if cfg.runtime.mode != "passthrough":
-        groups.add("stt")
-        if cfg.vad.backend == "silero":
-            groups.add("vad")
-        if cfg.llm.enabled:
-            groups.add("llm")
-    if cfg.runtime.mode != "passthrough" and cfg.tts.enabled:
-        if cfg.tts.backend == "piper":
-            groups.add("tts")
-        elif cfg.tts.backend == "kokoro":
-            groups.add("kokoro")
-    return groups
-
-
 def _checked_python_packages(cfg: Config) -> dict[str, str]:
     packages = {
         "numpy": "numpy",
@@ -1213,11 +1200,11 @@ def _doctor_checks(cfg: Config) -> list[tuple[str, str, str]]:
                     )
                 )
 
-    from .download import verify_models
+    from .download import required_groups, verify_models
     from .hardware import detect_hardware
 
-    required_groups = _required_model_groups(cfg)
-    for name, ok, msg in verify_models(required_groups, tier=detect_hardware().tier):
+    needed = required_groups(cfg)
+    for name, ok, msg in verify_models(needed, tier=detect_hardware().tier):
         rows.append(_check(f"model:{name}", ok, msg, warn=not ok))
 
     sinks: list[str] = []

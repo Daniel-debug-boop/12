@@ -44,6 +44,25 @@ def test_collect_has_versions_and_no_audio() -> None:
     assert "recordings" not in data
 
 
+def test_collect_checks_models_for_the_active_config(monkeypatch) -> None:
+    from aivoice import cli, download
+
+    cfg = Config()
+    recorded: dict = {}
+
+    def fake_present(config=None, *, tier=None):
+        recorded["cfg"] = config
+        return True
+
+    monkeypatch.setattr(download, "models_present", fake_present)
+    monkeypatch.setattr(cli, "_doctor_checks", lambda cfg: [])
+
+    data = collect(cfg)
+
+    assert data["models_present"] is True
+    assert recorded["cfg"] is cfg
+
+
 def test_bundle_is_a_zip_with_diagnostics(tmp_path: Path) -> None:
     dest = tmp_path / "bundle.zip"
     path = write_bundle(Config(), dest)

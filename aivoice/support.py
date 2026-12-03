@@ -121,7 +121,7 @@ def collect(cfg: Config) -> dict:
         from .download import MODELS_DIR, models_present
 
         models_dir = str(MODELS_DIR)
-        present = models_present()
+        present = models_present(cfg)
     except Exception as exc:  # noqa: BLE001
         models_dir = "unknown"
         present = False
