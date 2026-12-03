@@ -119,6 +119,24 @@ class DenoiseConfig:
 
 
 @dataclass
+class RecoveryConfig:
+    """Mid-session audio device recovery policy.
+
+    When a capture or playback stream dies mid-call (USB unplug, PulseAudio
+    restart, Bluetooth dropout) the pipeline attempts to reopen it transparently
+    instead of failing the whole session.
+    """
+
+    enabled: bool = True
+    max_consecutive_errors: int = 5  # callback errors before recovery is triggered
+    recovery_attempts: int = 5  # reopen attempts per recovery cycle
+    recovery_backoff_s: float = 1.0  # first retry backoff
+    recovery_max_backoff_s: float = 30.0  # cap on exponential backoff
+    recovery_max_cycles: int = 3  # total recovery cycles before giving up
+    health_check_interval_s: float = 1.0  # watchdog poll interval (seconds)
+
+
+@dataclass
 class SttConfig:
     # base.en is the default: on the NOIZEUS clean set it cuts WER from 0.50
     # (tiny) to 0.25, at roughly 2x the compute. Tiny stays available via
@@ -308,6 +326,7 @@ class RuntimeConfig:
 class Config:
     schema_version: int = CONFIG_SCHEMA_VERSION
     audio: AudioConfig = field(default_factory=AudioConfig)
+    recovery: RecoveryConfig = field(default_factory=RecoveryConfig)
     vad: VadConfig = field(default_factory=VadConfig)
     denoise: DenoiseConfig = field(default_factory=DenoiseConfig)
     stt: SttConfig = field(default_factory=SttConfig)
@@ -360,6 +379,16 @@ class Config:
             )
         if self.denoise.backend not in ("spectral", "none", "rnnoise", "deepfilter"):
             raise ConfigError(f"denoise.backend={self.denoise.backend!r} invalid")
+        if self.recovery.max_consecutive_errors < 1:
+            raise ConfigError("recovery.max_consecutive_errors must be >= 1")
+        if self.recovery.recovery_attempts < 1:
+            raise ConfigError("recovery.recovery_attempts must be >= 1")
+        if self.recovery.recovery_backoff_s <= 0:
+            raise ConfigError("recovery.recovery_backoff_s must be > 0")
+        if self.recovery.recovery_max_cycles < 1:
+            raise ConfigError("recovery.recovery_max_cycles must be >= 1")
+        if self.recovery.health_check_interval_s < 0.25:
+            raise ConfigError("recovery.health_check_interval_s must be >= 0.25")
         if self.tts.backend not in ("piper", "kokoro", "espeak", "command", "none", "chatterbox"):
             raise ConfigError(f"tts.backend={self.tts.backend!r} invalid",
                               hint="piper|kokoro|espeak|command|none")

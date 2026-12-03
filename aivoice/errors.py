@@ -41,3 +41,7 @@ class StageError(AIVoiceError):
 
 class Cancelled(StageError):
     """Raised internally when a newer utterance supersedes in-flight work."""
+
+
+class AudioRecoveryError(AIVoiceError):
+    """Raised when audio device recovery is exhausted (stream cannot be reopened)."""
