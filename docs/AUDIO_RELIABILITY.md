@@ -68,3 +68,34 @@ The goal is *consistency across difficult conditions*, not one good number.
 A release is healthy when WER and latency stay within budget on every cell of
 the matrix, dropped audio is zero, and long sessions / interruptions recover.
 Record the JSON in `logs/` and attach it to performance reports.
+
+## Mid-session device recovery
+
+When a capture or playback device dies mid-call (USB unplug, PulseAudio /
+PipeWire restart, Bluetooth dropout) the pipeline reopens it transparently
+instead of failing the whole session. Controlled by
+`aivoice.config.RecoveryConfig`:
+
+* `recovery.enabled` — master switch (default `true`).
+* `recovery.max_consecutive_errors` — callback errors before recovery triggers
+  (default `5`).
+* `recovery.recovery_attempts` — reopen attempts per recovery cycle
+  (default `5`).
+* `recovery.recovery_backoff_s` / `recovery.recovery_max_backoff_s` —
+  exponential backoff bounds (default `1.0` / `30.0` s).
+* `recovery.recovery_max_cycles` — total cycles before giving up
+  (default `3`).
+* `recovery.health_check_interval_s` — watchdog poll interval
+  (default `1.0` s).
+
+The `Pipeline` runs a `_health_worker` thread that polls
+`AudioCapture.is_healthy()` / `AudioPlayer.is_healthy()` every
+`health_check_interval_s` seconds. On unhealthy it calls `recover()`, which
+reopens the stream with backoff. If `recovery_max_cycles` cycles are exhausted,
+`_fatal` is set and `run_forever()` raises `StageError` so the operator can
+restart. Both capture and playback recover independently, so a single device
+loss does not take down the other.
+
+See `tests/test_audio_recovery.py` for coverage: healthy/unhealthy states,
+reopen, exhaustion, simultaneous capture+playback failure, and watchdog
+shutdown/restart/exhaustion.

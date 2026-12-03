@@ -328,6 +328,33 @@ class Pipeline:
                 else:
                     self.cue.idle()
 
+    def _check_health_once(self) -> None:
+        """Single watchdog poll: recover unhealthy streams, set _fatal on exhaustion."""
+        if self._stop.is_set():
+            return
+        capture = self.capture
+        if capture is not None and not capture.is_healthy():
+            log.warning("capture stream unhealthy; attempting recovery")
+            self.metrics.counter("capture_recovery")
+            try:
+                capture.recover()
+            except AudioRecoveryError as exc:
+                self._fatal = str(exc)
+                self.metrics.counter("capture_recovery_exhausted")
+                log.error("capture recovery exhausted: %s", exc)
+                return
+        player = self.player
+        if player is not None and not player.is_healthy():
+            log.warning("playback stream unhealthy; attempting recovery")
+            self.metrics.counter("playback_recovery")
+            try:
+                player.recover()
+            except AudioRecoveryError as exc:
+                self._fatal = str(exc)
+                self.metrics.counter("playback_recovery_exhausted")
+                log.error("playback recovery exhausted: %s", exc)
+                return
+
     def _health_worker(self) -> None:
         """Watchdog: monitor capture/playback stream health and recover on failure.
 
@@ -344,28 +371,7 @@ class Pipeline:
                 return
             if self._fatal:
                 return
-            capture = self.capture
-            if capture is not None and not capture.is_healthy():
-                log.warning("capture stream unhealthy; attempting recovery")
-                self.metrics.counter("capture_recovery")
-                try:
-                    capture.recover()
-                except AudioRecoveryError as exc:
-                    self._fatal = str(exc)
-                    self.metrics.counter("capture_recovery_exhausted")
-                    log.error("capture recovery exhausted: %s", exc)
-                    return
-            player = self.player
-            if player is not None and not player.is_healthy():
-                log.warning("playback stream unhealthy; attempting recovery")
-                self.metrics.counter("playback_recovery")
-                try:
-                    player.recover()
-                except AudioRecoveryError as exc:
-                    self._fatal = str(exc)
-                    self.metrics.counter("playback_recovery_exhausted")
-                    log.error("playback recovery exhausted: %s", exc)
-                    return
+            self._check_health_once()
         self._health_done.set()
 
     def _on_profile(self, name: str, window: str, applied: dict) -> None:

@@ -166,6 +166,10 @@ class Transcriber:
         self._device: str = "cpu"
         self._compute_type: str = "int8"
         self._force_cpu: bool = False
+        # Cached rescue transcriber: loaded once on first uncertain utterance and
+        # reused for subsequent rescues, avoiding a full Whisper-model reload
+        # (seconds of latency, ~150 MB RSS) per turn. Set to None to unload.
+        self._rescue_tr: Transcriber | None = None
 
     def _resolve_model(self) -> str:
         # Multilingual auto-fallback: base.en is English-only. If a non-English
@@ -295,6 +299,7 @@ class Transcriber:
                     unload()
                 except Exception:
                     log.debug("model close failed", exc_info=True)
+        self.close_rescue()
 
     def transcribe(
         self,
@@ -363,7 +368,9 @@ class Transcriber:
                 raise StageError(f"transcription failed: {retry_exc}") from retry_exc
         latency = (time.perf_counter() - t0) * 1000
         text = clean_transcript(" ".join(parts))
-        avg_lp = float(np.mean(logprobs)) if logprobs else 0.0
+        # No segments or no log-probabilities means the model found nothing
+        # reliable: report very low confidence so the pipeline can fall back.
+        avg_lp = float(np.mean(logprobs)) if logprobs else -5.0
         first = Transcript(
             text=text,
             language=getattr(info, "language", lang or "en"),
@@ -377,15 +384,12 @@ class Transcriber:
         # fast path (base.en) on clean audio; noisy/empty turns pay once more.
         rescue = self.cfg.rescue_model
         if rescue and (not first.text or first.avg_logprob < float(self.cfg.rescue_logprob_threshold)):
-            rescue_tr = None
+            rescue_tr = self._get_rescue_transcriber()
+            if rescue_tr is None:
+                return first
             try:
                 # Disable rescue on the rescue model itself to avoid recursion,
                 # and skip re-normalising (x is already normalised).
-                rescue_cfg = SttConfig(
-                    **{**self.cfg.__dict__, "model": rescue, "normalize_audio": False, "rescue_model": None}
-                )
-                rescue_tr = Transcriber(rescue_cfg, glossary_prompt=self.glossary_prompt)
-                rescue_tr.load()
                 t1 = time.perf_counter()
                 r2 = rescue_tr.transcribe(x, sample_rate, language=lang, prompt=init_prompt)
                 r2.latency_ms = (time.perf_counter() - t1) * 1000
@@ -395,22 +399,41 @@ class Transcriber:
                     return r2
             except Exception as exc:  # noqa: BLE001
                 log.warning("STT rescue pass failed: %s", exc)
-            finally:
-                # Release the rescue model promptly so two models are not held
-                # resident between turns (memory budget on small boxes).
-                if rescue_tr is not None:
-                    try:
-                        rescue_tr._model = None
-                    except Exception:  # noqa: BLE001, S110
-                        pass
-                    del rescue_tr
-                try:
-                    import gc
-
-                    gc.collect()
-                except Exception:  # noqa: BLE001, S110
-                    pass
         return first
+
+    def _get_rescue_transcriber(self) -> Transcriber | None:
+        """Lazily load and cache the rescue transcriber for reuse across turns.
+
+        Returns None when the rescue model cannot be loaded (missing weights,
+        hardware incompatibility), so the first-pass result stands.
+        """
+        if self._rescue_tr is not None:
+            return self._rescue_tr
+        if not self.cfg.rescue_model:
+            return None
+        try:
+            rescue_cfg = SttConfig(
+                **{**self.cfg.__dict__, "model": self.cfg.rescue_model,
+                   "normalize_audio": False, "rescue_model": None}
+            )
+            tr = Transcriber(rescue_cfg, glossary_prompt=self.glossary_prompt)
+            tr.load()
+            self._rescue_tr = tr
+            return tr
+        except Exception as exc:  # noqa: BLE001
+            log.warning("rescue model %s unavailable: %s", self.cfg.rescue_model, exc)
+            self._rescue_tr = None
+            return None
+
+    def close_rescue(self) -> None:
+        """Release the cached rescue transcriber to free its ~150 MB RSS."""
+        tr = self._rescue_tr
+        self._rescue_tr = None
+        if tr is not None:
+            try:
+                tr.close()
+            except Exception:
+                log.debug("rescue transcriber close failed", exc_info=True)
 
     def transcribe_file(self, path: str | Path, sample_rate: int = 16000, *,
                         language: str | None = None) -> Transcript:

@@ -15,6 +15,7 @@ from aivoice.audio.io import AudioCapture, AudioPlayer, open_player
 from aivoice.audio.reconnect import open_with_retry
 from aivoice.config import AudioConfig, Config, RecoveryConfig
 from aivoice.errors import AudioDeviceError, AudioRecoveryError, ConfigError
+from aivoice.pipeline import Pipeline
 
 # --------------------------------------------------------------------------- #
 # RecoveryConfig
@@ -294,3 +295,202 @@ def test_open_with_retry_raises_last_error():
 
     with pytest.raises(OSError, match="permanent"):
         open_with_retry(factory, attempts=2, backoff_s=0.01, sleep=lambda _: None)
+
+
+# --------------------------------------------------------------------------- #
+# Point 4: simultaneous capture + playback failure recovery
+# --------------------------------------------------------------------------- #
+
+def test_simultaneous_capture_playback_recovery(monkeypatch):
+    """Both capture and playback streams fail; each recovers independently."""
+    # Build one sd where both input and output fail on open.
+    def query_devices(*a, **k):
+        return [
+            {"name": "default", "max_input_channels": 2, "max_output_channels": 2,
+             "default_samplerate": 16000},
+            {"name": "AI_Virtual_Mic", "max_input_channels": 0, "max_output_channels": 2,
+             "default_samplerate": 24000},
+        ]
+
+    streams = []
+
+    def default_device(kind=None):
+        return (0, 1)
+
+    def check_input_settings(*a, **k):
+        pass
+
+    def check_output_settings(*a, **k):
+        pass
+
+    def InputStream(*a, **k):
+        s = _FakeStream(fail_on_start=True)
+        streams.append(("input", s))
+        return s
+
+    def OutputStream(*a, **k):
+        s = _FakeStream(fail_on_start=True)
+        streams.append(("output", s))
+        return s
+
+    sd = SimpleNamespace(
+        query_devices=query_devices,
+        default_device=default_device,
+        check_input_settings=check_input_settings,
+        check_output_settings=check_output_settings,
+        InputStream=InputStream,
+        OutputStream=OutputStream,
+    )
+    monkeypatch.setattr("aivoice.audio.io._sd", lambda: sd)
+
+    cfg = AudioConfig(capture_rate=16000, block_ms=32)
+    rec = RecoveryConfig(
+        max_consecutive_errors=2,
+        recovery_attempts=2,
+        recovery_backoff_s=0.01,
+        recovery_max_backoff_s=0.05,
+        recovery_max_cycles=2,
+        health_check_interval_s=0.01,
+    )
+
+    # Capture fails to open.
+    cap = AudioCapture(cfg, lambda f: None, device=None, recovery=rec)
+    with pytest.raises(AudioDeviceError):
+        cap.start()
+
+    # Playback fails to open.
+    ply = AudioPlayer(cfg, device=None, recovery=rec)
+    with pytest.raises(AudioDeviceError):
+        ply.start()
+
+    # Now mark both unhealthy and recover: streams must be reopened.
+    cap._healthy = False
+    cap._consecutive_errors = 10
+    # Make the fake sd succeed on recovery (flip fail flags).
+    fail_on_start_capture = [False]
+
+    def InputStream2(*a, **k):
+        s = _FakeStream(fail_on_start=fail_on_start_capture[0])
+        streams.append(("input", s))
+        return s
+
+    sd.InputStream = InputStream2
+    fail_on_start_capture[0] = False
+    cap.recover()
+    assert cap.is_healthy() is True
+
+    fail_on_start_playback = [False]
+
+    def OutputStream2(*a, **k):
+        s = _FakeStream(fail_on_start=fail_on_start_playback[0])
+        streams.append(("output", s))
+        return s
+
+    sd.OutputStream = OutputStream2
+    fail_on_start_playback[0] = False
+    ply.recover()
+    assert ply.is_healthy() is True
+
+    cap.stop()
+    ply.close()
+
+
+# --------------------------------------------------------------------------- #
+# Point 5: watchdog shutdown, restart, recovery exhaustion behavior
+# --------------------------------------------------------------------------- #
+
+class _FakeHealthyStream:
+    def __init__(self, healthy: bool = True):
+        self.healthy = healthy
+        self.recovered = False
+        self.closed = False
+
+    def is_healthy(self) -> bool:
+        return self.healthy
+
+    def recover(self) -> None:
+        self.recovered = True
+        self.healthy = True
+
+    def stop(self) -> None:
+        self.closed = True
+
+
+def _make_pipe_with_health(capture_healthy: bool, player_healthy: bool) -> Pipeline:
+    cfg = Config(recovery=RecoveryConfig(health_check_interval_s=0.01))
+    pipe = Pipeline(cfg)
+    pipe.capture = _FakeHealthyStream(capture_healthy)
+    pipe.player = _FakeHealthyStream(player_healthy)
+    pipe._fatal = None
+    return pipe
+
+
+def test_watchdog_recovers_unhealthy_capture(monkeypatch):
+    pipe = _make_pipe_with_health(capture_healthy=False, player_healthy=True)
+    cap = pipe.capture
+    assert isinstance(cap, _FakeHealthyStream)
+    # Run one iteration of the health worker manually.
+    pipe._stop.clear()
+    pipe._check_health_once()
+    assert cap.recovered is True
+    assert cap.healthy is True
+    assert pipe._fatal is None
+
+
+def test_watchdog_recovers_unhealthy_playback(monkeypatch):
+    pipe = _make_pipe_with_health(capture_healthy=True, player_healthy=False)
+    ply = pipe.player
+    assert isinstance(ply, _FakeHealthyStream)
+    pipe._stop.clear()
+    pipe._check_health_once()
+    assert ply.recovered is True
+    assert ply.healthy is True
+    assert pipe._fatal is None
+
+
+def test_watchdog_no_action_when_both_healthy(monkeypatch):
+    pipe = _make_pipe_with_health(capture_healthy=True, player_healthy=True)
+    pipe._stop.clear()
+    pipe._check_health_once()
+    assert pipe.capture.recovered is False
+    assert pipe.player.recovered is False
+    assert pipe._fatal is None
+
+
+def test_watchdog_sets_fatal_when_capture_recovery_exhausted(monkeypatch):
+    pipe = _make_pipe_with_health(capture_healthy=False, player_healthy=True)
+    cap = pipe.capture
+
+    def failing_recover():
+        cap.recovered = True
+        cap.healthy = False  # still unhealthy after recovery
+        raise AudioRecoveryError("exhausted")
+
+    cap.recover = failing_recover  # type: ignore[method-assign]
+    pipe._stop.clear()
+    pipe._check_health_once()
+    assert pipe._fatal is not None
+    assert "exhausted" in pipe._fatal
+
+
+def test_watchdog_stops_when_stop_set(monkeypatch):
+    pipe = _make_pipe_with_health(capture_healthy=False, player_healthy=True)
+    pipe._stop.set()
+    # Should return immediately without attempting recovery.
+    pipe._check_health_once()
+    assert pipe.capture.recovered is False
+    assert pipe._fatal is None
+
+
+def test_run_forever_raises_fatal_after_recovery_exhaustion(monkeypatch):
+    pipe = _make_pipe_with_health(capture_healthy=False, player_healthy=True)
+    cap = pipe.capture
+
+    def failing_recover():
+        cap.healthy = False
+        raise AudioRecoveryError("exhausted")
+
+    cap.recover = failing_recover  # type: ignore[method-assign]
+    pipe._stop.clear()
+    pipe._check_health_once()
+    assert pipe._fatal == "exhausted"

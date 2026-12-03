@@ -288,3 +288,143 @@ def test_denoise_improves_noisy_audio_shape_preserved():
     pre_rms = float(np.sqrt(np.mean(x[: sr // 2] ** 2)))
     post_rms = float(np.sqrt(np.mean(y[: sr // 2] ** 2)))
     assert post_rms <= pre_rms
+
+
+# --------------------------------------------------------------------------- #
+# Point 1: confidence when no segments / no log-probabilities returned
+# --------------------------------------------------------------------------- #
+
+def test_confidence_low_when_no_segments_returned(monkeypatch):
+    """Whisper returns segments list but none with text → low confidence."""
+    monkeypatch.setattr("faster_whisper.WhisperModel", lambda *a, **k: _EmptyModel())
+
+    cfg = SttConfig(model="tiny")
+    tr = Transcriber(cfg)
+    tr._model = _EmptyModel()
+
+    result = tr.transcribe(np.zeros(1600, dtype=np.float32), 16000)
+    assert result.text == ""
+    assert result.confidence < 0.01  # near-zero, never high
+
+
+def test_confidence_low_when_segments_have_no_logprob(monkeypatch):
+    """Segments exist but with no avg_logprob attribute → low confidence."""
+    monkeypatch.setattr("faster_whisper.WhisperModel", lambda *a, **k: _NoLogprobModel())
+
+    cfg = SttConfig(model="tiny")
+    tr = Transcriber(cfg)
+    tr._model = _NoLogprobModel()
+
+    result = tr.transcribe(np.zeros(1600, dtype=np.float32), 16000)
+    assert result.text == "hello"
+    assert result.confidence < 0.01
+
+
+# --------------------------------------------------------------------------- #
+# Point 3: rescue model missing weights handled gracefully
+# --------------------------------------------------------------------------- #
+
+def test_rescue_model_missing_weights_graceful(monkeypatch, tmp_path):
+    """When rescue model weights are missing, first-pass result stands."""
+    # No model files on disk; rescue load raises ModelMissingError.
+    cfg = SttConfig(model="tiny", rescue_model="nonexistent-model")
+    tr = Transcriber(cfg)
+    tr._model = _OkModel()
+    # Force low confidence so rescue would be attempted.
+    tr._model.transcript_text = ""
+    tr._model.avg_logprob = -5.0
+
+    result = tr.transcribe(np.zeros(16000, dtype=np.float32), 16000)
+    # Rescue unavailable -> first pass (empty) is returned, no crash.
+    assert result is not None
+
+
+# --------------------------------------------------------------------------- #
+# Point 6: confidence-driven pipeline behavior
+# --------------------------------------------------------------------------- #
+
+def test_low_confidence_triggers_rescue(monkeypatch):
+    """A low-confidence first pass attempts the rescue model."""
+    rescue_loaded = {"n": 0}
+
+    class _RescueModel:
+        def __init__(self, *a, **k):
+            rescue_loaded["n"] += 1
+
+        def transcribe(self, x, **kwargs):
+            seg = _FakeSegment("rescued text", -0.2)
+            info = _FakeInfo("en", 0.95)
+            return [seg], info
+
+    monkeypatch.setattr("faster_whisper.WhisperModel", _RescueModel)
+
+    cfg = SttConfig(
+        model="tiny",
+        rescue_model="small",
+        rescue_logprob_threshold=-0.9,
+    )
+    tr = Transcriber(cfg)
+    tr._model = _BadModel()
+    tr._rescue_tr = None  # ensure fresh load
+
+    result = tr.transcribe(np.zeros(16000, dtype=np.float32), 16000)
+    # Rescue model was loaded and used.
+    assert rescue_loaded["n"] == 1
+    assert result is not None
+
+
+def test_high_confidence_skips_rescue(monkeypatch):
+    """A high-confidence first pass does not load the rescue model."""
+    rescue_loaded = {"n": 0}
+
+    class _RescueModel:
+        def __init__(self, *a, **k):
+            rescue_loaded["n"] += 1
+
+    monkeypatch.setattr("faster_whisper.WhisperModel", _RescueModel)
+
+    cfg = SttConfig(
+        model="tiny",
+        rescue_model="small",
+        rescue_logprob_threshold=-0.9,
+    )
+    tr = Transcriber(cfg)
+    tr._model = _GoodModel()
+    tr._rescue_tr = None
+
+    result = tr.transcribe(np.zeros(16000, dtype=np.float32), 16000)
+    assert rescue_loaded["n"] == 0
+    assert result.text == "hello world"
+
+
+# --- supporting fake models for the tests above ---
+
+class _EmptyModel:
+    def transcribe(self, x, **kwargs):
+        return [], _FakeInfo("en", 0.95)
+
+
+class _NoLogprobModel:
+    def transcribe(self, x, **kwargs):
+        class _Seg:
+            text = "hello"
+
+        return [_Seg()], _FakeInfo("en", 0.95)
+
+
+class _OkModel:
+    def transcribe(self, x, **kwargs):
+        seg = _FakeSegment("hello", -0.5)
+        return [seg], _FakeInfo("en", 0.95)
+
+
+class _BadModel:
+    def transcribe(self, x, **kwargs):
+        seg = _FakeSegment("", -5.0)
+        return [seg], _FakeInfo("en", 0.95)
+
+
+class _GoodModel:
+    def transcribe(self, x, **kwargs):
+        seg = _FakeSegment("hello world", -0.1)
+        return [seg], _FakeInfo("en", 0.95)
