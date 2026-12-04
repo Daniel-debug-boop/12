@@ -172,10 +172,11 @@ class Pipeline:
                 self._llm_prepared = True
             return self
         t0 = time.perf_counter()
-        if self.cloud is not None:
+        cloud = getattr(self, "cloud", None)
+        if cloud is not None:
             # The cloud owns STT/LLM/TTS; this process only captures, runs VAD
             # and plays the reply, so no model is loaded (or downloaded) here.
-            log.info("cloud mode: forwarding turns to %s", self.cloud.url)
+            log.info("cloud mode: forwarding turns to %s", cloud.url)
             self._prepared = True
             return self
         log.info("loading models...")
@@ -659,7 +660,7 @@ class Pipeline:
             if self._is_stale(item.generation):
                 log.debug("dropping stale utterance %d", item.id)
                 continue
-            if self.cloud is not None:
+            if getattr(self, "cloud", None) is not None:
                 self._cloud_turn(item)
                 continue
             try:
@@ -1079,7 +1080,7 @@ class Pipeline:
         language: str | None = None,
     ) -> FileResult:
         self.prepare()
-        if self.cloud is not None:
+        if getattr(self, "cloud", None) is not None:
             return self._process_file_cloud(
                 input_path, output_path, language=language
             )
@@ -1178,7 +1179,7 @@ class Pipeline:
     def _cloud_turn(self, item: Utterance) -> None:
         """Forward one utterance to the cloud and play its reply."""
         started = time.perf_counter()
-        cloud = self.cloud
+        cloud = getattr(self, "cloud", None)
         if cloud is None:
             return
         try:
@@ -1215,7 +1216,7 @@ class Pipeline:
         started = time.perf_counter()
         audio, sr = read_wav(input_path, target_rate=16000)
         result = FileResult()
-        cloud = self.cloud
+        cloud = getattr(self, "cloud", None)
         if cloud is None:
             return result
         try:
