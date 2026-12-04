@@ -49,7 +49,11 @@ from .errors import AIVoiceError
 log = logging.getLogger(__name__)
 
 TURN_PATH = "/v1/turn"
+STT_PATH = "/v1/stt"
+LLM_PATH = "/v1/llm"
+TTS_PATH = "/v1/tts"
 HEALTH_PATH = "/healthz"
+CAPS_PATH = "/v1/capabilities"
 PROTOCOL = 1
 MAX_BODY = 8 * 1024 * 1024
 MAX_SECONDS = 60.0
@@ -70,7 +74,33 @@ class CloudReply:
     timings: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass
+class SttReply:
+    text: str
+    language: str = "en"
+    confidence: float = 0.0
+    timings: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class LlmReply:
+    text: str
+    reason: str = ""
+    timings: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class TtsReply:
+    audio: np.ndarray
+    sample_rate: int
+    backend: str = ""
+    timings: dict[str, Any] = field(default_factory=dict)
+
+
 Handler = Callable[[np.ndarray, int, str], CloudReply]
+SttHandler = Callable[[np.ndarray, int, str], SttReply]
+LlmHandler = Callable[[str, str, str], LlmReply]
+TtsHandler = Callable[[str, str], TtsReply]
 
 
 def encode_audio(audio: np.ndarray, sample_rate: int) -> dict[str, Any]:
@@ -118,6 +148,7 @@ class CloudClient:
         *,
         token: str | None = None,
         timeout: float = 60.0,
+        retries: int = 1,
     ) -> None:
         url = url.rstrip("/")
         if not url.startswith(("https://", "http://")):
@@ -125,6 +156,8 @@ class CloudClient:
         self.url = url
         self.token = token or os.environ.get("AIVOICE_CLOUD_TOKEN")
         self.timeout = timeout
+        self.retries = max(0, int(retries))
+        self._request_id = 0
 
     def health(self) -> bool:
         try:
@@ -151,29 +184,88 @@ class CloudClient:
             timings=dict(data.get("timings") or {}),
         )
 
+    def stt(
+        self, audio: np.ndarray, sample_rate: int, *, language: str | None = None
+    ) -> SttReply:
+        data = self._request(
+            STT_PATH,
+            {
+                "protocol": PROTOCOL,
+                "language": language or "",
+                "audio": encode_audio(audio, sample_rate),
+            },
+        )
+        return SttReply(
+            text=str(data.get("text", "")),
+            language=str(data.get("language", language or "en")),
+            confidence=float(data.get("confidence", 0.0)),
+            timings=dict(data.get("timings") or {}),
+        )
+
+    def llm(
+        self, text: str, *, mode: str = "rewrite", language: str | None = None
+    ) -> LlmReply:
+        data = self._request(
+            LLM_PATH,
+            {"protocol": PROTOCOL, "text": text, "mode": mode, "language": language or ""},
+        )
+        return LlmReply(
+            text=str(data.get("text", "")),
+            reason=str(data.get("reason", "")),
+            timings=dict(data.get("timings") or {}),
+        )
+
+    def tts(self, text: str, *, voice: str = "") -> TtsReply:
+        data = self._request(
+            TTS_PATH, {"protocol": PROTOCOL, "text": text, "voice": voice}
+        )
+        audio, rate = decode_audio(data.get("audio"))
+        return TtsReply(
+            audio=audio,
+            sample_rate=rate,
+            backend=str(data.get("backend", "")),
+            timings=dict(data.get("timings") or {}),
+        )
+
+    def capabilities(self) -> dict[str, Any]:
+        return self._request(CAPS_PATH)
+
     def _request(self, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         data = None if payload is None else json.dumps(payload).encode("utf-8")
-        req = urllib.request.Request(self.url + path, data=data, method="POST" if data else "GET")
-        req.add_header("User-Agent", f"aivoice-cloud/{PROTOCOL}")
-        if data is not None:
-            req.add_header("Content-Type", "application/json")
-        if self.token:
-            req.add_header("Authorization", f"Bearer {self.token}")
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                body = resp.read(MAX_BODY)
-        except urllib.error.HTTPError as exc:
-            detail = exc.read(2000).decode("utf-8", "replace")
-            raise CloudError(f"cloud {self.url}: HTTP {exc.code}: {detail}") from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise CloudError(f"cloud {self.url} unreachable: {exc}") from exc
-        try:
-            parsed = json.loads(body)
-        except ValueError as exc:
-            raise CloudError(f"cloud reply is not JSON: {exc}") from exc
-        if not isinstance(parsed, dict):
-            raise CloudError("cloud reply is not a JSON object")
-        return parsed
+        last: CloudError | None = None
+        for attempt in range(self.retries + 1):
+            self._request_id += 1
+            req = urllib.request.Request(
+                self.url + path, data=data, method="POST" if data else "GET"
+            )
+            req.add_header("User-Agent", f"aivoice-cloud/{PROTOCOL}")
+            req.add_header("X-Request-ID", f"{PROTOCOL}-{self._request_id}")
+            if data is not None:
+                req.add_header("Content-Type", "application/json")
+            if self.token:
+                req.add_header("Authorization", f"Bearer {self.token}")
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    body = resp.read(MAX_BODY)
+            except urllib.error.HTTPError as exc:
+                detail = exc.read(2000).decode("utf-8", "replace")
+                last = CloudError(f"cloud {self.url}: HTTP {exc.code}: {detail}")
+                if exc.code < 500:
+                    raise last from exc
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                last = CloudError(f"cloud {self.url} unreachable: {exc}")
+            else:
+                try:
+                    parsed = json.loads(body)
+                except ValueError as exc:
+                    raise CloudError(f"cloud reply is not JSON: {exc}") from exc
+                if not isinstance(parsed, dict):
+                    raise CloudError("cloud reply is not a JSON object")
+                return parsed
+            if attempt < self.retries:
+                time.sleep(min(0.25 * (attempt + 1), 1.0))
+        assert last is not None
+        raise last
 
 
 class CloudServer:
@@ -188,6 +280,10 @@ class CloudServer:
         token: str | None = None,
         tls_cert: str | Path | None = None,
         tls_key: str | Path | None = None,
+        stt_handler: SttHandler | None = None,
+        llm_handler: LlmHandler | None = None,
+        tts_handler: TtsHandler | None = None,
+        capabilities: dict[str, Any] | None = None,
     ) -> None:
         if token is None and host not in ("127.0.0.1", "localhost", "::1"):
             raise CloudError(
@@ -195,6 +291,10 @@ class CloudServer:
                 "set AIVOICE_CLOUD_TOKEN or write one to --token-file"
             )
         self.handler = handler
+        self.stt_handler = stt_handler
+        self.llm_handler = llm_handler
+        self.tts_handler = tts_handler
+        self.capabilities = capabilities or {}
         self.token = token
         outer = self
 
@@ -235,20 +335,30 @@ class CloudServer:
                 return hmac.compare_digest(header[7:], outer.token)
 
             def do_GET(self) -> None:
-                if self.path != HEALTH_PATH:
+                if self.path not in (HEALTH_PATH, CAPS_PATH):
                     self._reply(404, {"error": "not found"})
                     return
                 if not self._authorised():
                     self._reply(401, {"error": "missing or wrong token"})
                     return
-                self._reply(200, {"ok": True, "protocol": PROTOCOL})
+                if self.path == HEALTH_PATH:
+                    self._reply(200, {"ok": True, "protocol": PROTOCOL})
+                    return
+                self._reply(
+                    200,
+                    {
+                        "ok": True,
+                        "protocol": PROTOCOL,
+                        "capabilities": outer.capabilities,
+                    },
+                )
 
             def do_POST(self) -> None:
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
                 except ValueError:
                     length = 0
-                if self.path != TURN_PATH:
+                if self.path not in (TURN_PATH, STT_PATH, LLM_PATH, TTS_PATH):
                     self._drain(length)
                     self._reply(404, {"error": "not found"})
                     return
@@ -260,7 +370,7 @@ class CloudServer:
                     self._reply(400, {"error": "empty body"})
                     return
                 if length > MAX_BODY:
-                    self._reply(413, {"error": "turn is larger than 8 MB"})
+                    self._reply(413, {"error": "request is larger than 8 MB"})
                     return
                 try:
                     payload = json.loads(self.rfile.read(length))
@@ -270,34 +380,28 @@ class CloudServer:
                 if not isinstance(payload, dict) or payload.get("protocol") != PROTOCOL:
                     self._reply(400, {"error": f"protocol must be {PROTOCOL}"})
                     return
-                language = str(payload.get("language") or "en")
-                try:
-                    pcm, rate = decode_audio(payload.get("audio"))
-                except CloudError as exc:
-                    self._reply(400, {"error": str(exc)})
-                    return
                 started = time.perf_counter()
                 try:
-                    result = outer.handler(pcm, rate, language)
+                    if self.path == TURN_PATH:
+                        result = outer._turn(payload)
+                    elif self.path == STT_PATH:
+                        result = outer._stt(payload)
+                    elif self.path == LLM_PATH:
+                        result = outer._llm(payload)
+                    else:
+                        result = outer._tts(payload)
                 except CloudError as exc:
                     self._reply(422, {"error": str(exc)})
                     return
                 except Exception as exc:
-                    log.exception("cloud turn failed")
-                    self._reply(500, {"error": f"turn failed: {exc}"})
+                    log.exception("cloud request failed")
+                    self._reply(500, {"error": f"request failed: {exc}"})
                     return
-                timings = dict(result.timings or {})
-                timings.setdefault("cloud_ms", round((time.perf_counter() - started) * 1000, 1))
-                self._reply(
-                    200,
-                    {
-                        "protocol": PROTOCOL,
-                        "text": result.text,
-                        "reason": result.reason,
-                        "timings": timings,
-                        "audio": encode_audio(result.audio, result.sample_rate),
-                    },
+                result["protocol"] = PROTOCOL
+                result.setdefault("timings", {})["cloud_ms"] = round(
+                    (time.perf_counter() - started) * 1000, 1
                 )
+                self._reply(200, result)
 
         self._httpd = ThreadingHTTPServer((host, port), _Handler)
         self._httpd.daemon_threads = True
@@ -308,6 +412,59 @@ class CloudServer:
             context.load_cert_chain(str(tls_cert), str(tls_key))
             self._httpd.socket = context.wrap_socket(self._httpd.socket, server_side=True)
         self._thread: threading.Thread | None = None
+
+    def _require(self, handler: Any, name: str) -> Any:
+        if handler is None:
+            raise CloudError(f"{name} is not enabled on this relay")
+        return handler
+
+    def _turn(self, payload: dict[str, Any]) -> dict[str, Any]:
+        pcm, rate = decode_audio(payload.get("audio"))
+        language = str(payload.get("language") or "en")
+        reply = self._require(self.handler, "the full-turn route")(pcm, rate, language)
+        return {
+            "text": reply.text,
+            "reason": reply.reason,
+            "timings": dict(reply.timings or {}),
+            "audio": encode_audio(reply.audio, reply.sample_rate),
+        }
+
+    def _stt(self, payload: dict[str, Any]) -> dict[str, Any]:
+        pcm, rate = decode_audio(payload.get("audio"))
+        language = str(payload.get("language") or "en")
+        reply = self._require(self.stt_handler, "cloud STT")(pcm, rate, language)
+        return {
+            "text": reply.text,
+            "language": reply.language,
+            "confidence": reply.confidence,
+            "timings": dict(reply.timings or {}),
+        }
+
+    def _llm(self, payload: dict[str, Any]) -> dict[str, Any]:
+        text = str(payload.get("text") or "")
+        if not text.strip():
+            raise CloudError("empty text")
+        reply = self._require(self.llm_handler, "cloud LLM")(
+            text, str(payload.get("mode") or "rewrite"), str(payload.get("language") or "")
+        )
+        return {
+            "text": reply.text,
+            "reason": reply.reason,
+            "timings": dict(reply.timings or {}),
+        }
+
+    def _tts(self, payload: dict[str, Any]) -> dict[str, Any]:
+        text = str(payload.get("text") or "")
+        if not text.strip():
+            raise CloudError("empty text")
+        reply = self._require(self.tts_handler, "cloud TTS")(
+            text, str(payload.get("voice") or "")
+        )
+        return {
+            "backend": reply.backend,
+            "timings": dict(reply.timings or {}),
+            "audio": encode_audio(reply.audio, reply.sample_rate),
+        }
 
     @property
     def port(self) -> int:
@@ -367,3 +524,100 @@ def pipeline_handler(pipe: Any) -> Handler:
             )
 
     return handle
+
+
+def validate_reference_voice(path: str | Path) -> dict[str, Any]:
+    """Check a voice-reference WAV before a relay advertises it.
+
+    This validates the file (size, duration, sample rate); it does not claim the
+    selected TTS backend can condition on it. The current Chatterbox adapter in
+    this repository calls ``generate(text)`` only, so a request that asks for a
+    reference voice is refused rather than silently ignored.
+    """
+    from .audio.io import read_wav
+
+    p = Path(path).expanduser()
+    if not p.is_file():
+        raise CloudError(f"reference voice not found: {p}")
+    if p.stat().st_size > 20 * 1024 * 1024:
+        raise CloudError("reference voice is larger than 20 MB")
+    audio, rate = read_wav(p)
+    seconds = audio.size / max(1, rate)
+    if seconds < 0.5 or seconds > 30.0:
+        raise CloudError(
+            f"reference voice is {seconds:.1f} s; use 0.5-30 s of clean speech"
+        )
+    if not np.all(np.isfinite(audio)):
+        raise CloudError("reference voice contains non-finite samples")
+    return {"file": p.name, "seconds": round(seconds, 2), "sample_rate": rate}
+
+
+def pipeline_handlers(
+    pipe: Any, *, reference_voice: str | Path | None = None
+) -> dict[str, Any]:
+    """Stage handlers for a relay backed by the real pipeline stages.
+
+    The full-turn route is the existing ``pipeline_handler``. The stage routes
+    let a client keep local STT (low latency) and use cloud LLM/TTS, or the
+    reverse, without loading a second architecture.
+    """
+    voice_info: dict[str, Any] | None = None
+    if reference_voice:
+        voice_info = validate_reference_voice(reference_voice)
+
+    def stt(pcm: np.ndarray, sample_rate: int, language: str) -> SttReply:
+        tr = pipe.transcriber.transcribe(pcm, sample_rate)
+        return SttReply(
+            text=tr.text,
+            language=tr.language or language or "en",
+            confidence=float(tr.language_prob),
+            timings={"stt_ms": float(tr.latency_ms)},
+        )
+
+    def llm(text: str, mode: str, language: str) -> LlmReply:
+        target = language or None
+        try:
+            out = pipe.rewriter.rewrite(text, mode=mode, target_language=target)
+        except Exception as exc:
+            raise CloudError(f"LLM failed: {exc}") from exc
+        return LlmReply(text=out or text, reason=mode)
+
+    def tts(text: str, voice: str) -> TtsReply:
+        if voice:
+            raise CloudError(
+                "reference-voice conditioning is not implemented by this TTS adapter; "
+                "leave voice empty"
+            )
+        audio, rate = pipe.synthesizer.synthesize(
+            text, profile=pipe.cfg.runtime.profile
+        )
+        return TtsReply(
+            audio=np.asarray(audio, dtype=np.float32),
+            sample_rate=int(rate),
+            backend=pipe.synthesizer.backend,
+        )
+
+    from .hardware import detect_hardware
+
+    hw = detect_hardware()
+    capabilities = {
+        "stt": "local",
+        "llm": bool(pipe.cfg.llm.enabled),
+        "tts_backend": pipe.synthesizer.backend,
+        "reference_voice": voice_info,
+        "reference_voice_conditioning": False,
+        "hardware": {
+            "cpu_count": hw.cpu_count,
+            "ram_gb": hw.ram_gb,
+            "gpu": hw.gpu_name,
+            "vram_gb": hw.vram_gb,
+            "tier": hw.tier,
+        },
+    }
+    return {
+        "turn": pipeline_handler(pipe),
+        "stt": stt,
+        "llm": llm,
+        "tts": tts,
+        "capabilities": capabilities,
+    }

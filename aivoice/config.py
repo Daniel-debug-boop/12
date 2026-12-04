@@ -351,6 +351,27 @@ class RuntimeConfig:
 
 
 @dataclass
+class CloudConfig:
+    """Hybrid cloud routing. Empty ``url`` keeps everything local.
+
+    ``stt``/``llm``/``tts`` choose which stages leave this machine. A full-turn
+    relay (``aivoice run --cloud URL``) is separate: it bypasses local models
+    completely. Keep the token in ``AIVOICE_CLOUD_TOKEN`` rather than YAML when
+    possible; ``token`` here is for a self-hosted non-secret deployment only.
+    """
+
+    url: str = ""
+    token: str = ""
+    timeout_s: float = 30.0
+    retries: int = 1
+    stt: bool = False
+    llm: bool = True
+    tts: bool = True
+    fallback_local_tts: bool = True
+    reference_voice: str = ""
+
+
+@dataclass
 class Config:
     schema_version: int = CONFIG_SCHEMA_VERSION
     audio: AudioConfig = field(default_factory=AudioConfig)
@@ -363,6 +384,7 @@ class Config:
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
     inbound: InboundConfig = field(default_factory=InboundConfig)
     packs: PacksConfig = field(default_factory=PacksConfig)
+    cloud: CloudConfig = field(default_factory=CloudConfig)
 
     # ------------------------------------------------------------------ #
     def resolve(self, value: str) -> Path:
@@ -382,6 +404,13 @@ class Config:
             raise ConfigError(
                 f"runtime.mode={self.runtime.mode!r} invalid", hint=f"use one of {VALID_MODES}"
             )
+        if self.cloud.url and not self.cloud.url.startswith(("http://", "https://")):
+            raise ConfigError(
+                f"cloud.url={self.cloud.url!r}",
+                hint="use an http:// or https:// relay URL, or leave it empty",
+            )
+        if self.cloud.timeout_s <= 0 or self.cloud.retries < 0:
+            raise ConfigError("cloud.timeout_s must be > 0 and cloud.retries >= 0")
         if self.audio.capture_rate not in (8000, 16000, 24000, 32000, 44100, 48000):
             raise ConfigError(f"unsupported capture_rate={self.audio.capture_rate}")
         if self.audio.block_ms <= 0:

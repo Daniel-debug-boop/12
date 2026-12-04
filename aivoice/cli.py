@@ -255,6 +255,11 @@ def build_parser() -> argparse.ArgumentParser:
     cs.add_argument("--tls-cert", default=None, help="certificate for direct TLS")
     cs.add_argument("--tls-key", default=None)
     cs.add_argument("--profile", default=None, help="latency profile on the cloud")
+    cs.add_argument(
+        "--reference-voice",
+        default=None,
+        help="validated reference WAV advertised in /v1/capabilities (conditioning is not implemented)",
+    )
     cs.add_argument("--mode", choices=["assistant", "translate"], default=None)
     su.add_argument(
         "--simulate",
@@ -449,19 +454,24 @@ def cmd_cloud_serve(args) -> int:
         token = Path(args.token_file).read_text(encoding="utf-8").strip()
     else:
         token = os.environ.get("AIVOICE_CLOUD_TOKEN") or None
-    from .cloud import CloudError, CloudServer, pipeline_handler
+    from .cloud import CloudError, CloudServer, pipeline_handlers
     from .pipeline import Pipeline
 
     pipe = Pipeline(cfg)
     pipe.prepare()
     try:
+        handlers = pipeline_handlers(pipe, reference_voice=args.reference_voice)
         server = CloudServer(
-            pipeline_handler(pipe),
+            handlers["turn"],
             host=args.host,
             port=args.port,
             token=token,
             tls_cert=args.tls_cert,
             tls_key=args.tls_key,
+            stt_handler=handlers["stt"],
+            llm_handler=handlers["llm"],
+            tts_handler=handlers["tts"],
+            capabilities=handlers["capabilities"],
         )
     except CloudError as exc:
         pipe.stop()

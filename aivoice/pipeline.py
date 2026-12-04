@@ -46,7 +46,7 @@ from .stages.llm import (
     partial_rewrite_is_viable,
     rewrite_preserves_content,
 )
-from .stages.stt import Transcriber
+from .stages.stt import Transcriber, Transcript
 from .stages.tts import Synthesizer
 from .text.chunker import SentenceChunker
 from .text.glossary import Glossary
@@ -101,6 +101,17 @@ class Pipeline:
     ) -> None:
         self.cfg = cfg
         self.cloud = cloud
+        self.cloud_stages: CloudClient | None = None
+        if cloud is None and cfg.cloud.url:
+            self.cloud_stages = CloudClient(
+                cfg.cloud.url,
+                token=cfg.cloud.token or None,
+                timeout=cfg.cloud.timeout_s,
+                retries=cfg.cloud.retries,
+            )
+        self._stt_local_ready = False
+        self._llm_local_ready = False
+        self._tts_local_ready = False
         self.metrics = metrics or Metrics(cfg.resolve(cfg.runtime.metrics_jsonl))
         self.glossary = Glossary.load(cfg.resolve(cfg.llm.glossary_path))
         self.denoiser = build_denoiser(cfg.denoise)
@@ -180,15 +191,31 @@ class Pipeline:
             self._prepared = True
             return self
         log.info("loading models...")
-        self.transcriber.load()
-        self.transcriber.warmup()
-        if self.cfg.tts.enabled and self.cfg.tts.backend != "none":
+        route = getattr(self, "cloud_stages", None)
+        cloud_stt = route is not None and self.cfg.cloud.stt
+        cloud_llm = route is not None and self.cfg.cloud.llm
+        cloud_tts = route is not None and self.cfg.cloud.tts
+        if not cloud_stt:
+            self.transcriber.load()
+            self.transcriber.warmup()
+            self._stt_local_ready = True
+        if self.cfg.tts.enabled and self.cfg.tts.backend != "none" and not cloud_tts:
             self.synthesizer.load()
             self.synthesizer.warmup(profile=self.cfg.runtime.profile)
-        if want_llm:
+            self._tts_local_ready = True
+        elif cloud_tts and self.cfg.cloud.fallback_local_tts:
+            # Piper (or whichever local backend is configured) is the emergency
+            # voice when the cloud TTS fails. Loading it must not defeat cloud-first.
+            try:
+                self.synthesizer.load()
+                self._tts_local_ready = True
+            except AIVoiceError as exc:
+                log.warning("local TTS fallback unavailable: %s", exc)
+        if want_llm and not cloud_llm:
             self.rewriter.load()
             self.rewriter.warmup()
-            self._llm_prepared = True
+            self._llm_local_ready = True
+        self._llm_prepared = want_llm
         self.denoiser.warmup()
         self._prepared = True
         log.info("models ready in %.1f s", time.perf_counter() - t0)
@@ -666,8 +693,31 @@ class Pipeline:
             try:
                 with self.metrics.timer("denoise_ms"):
                     clean = self._denoise(item.audio, item.sample_rate)
-                with self.metrics.timer("stt_ms"):
-                    tr = self.transcriber.transcribe(clean, item.sample_rate)
+                route = getattr(self, "cloud_stages", None)
+                tr = None
+                if route is not None and self.cfg.cloud.stt:
+                    try:
+                        with self.metrics.timer("cloud_stt_ms"):
+                            cloud_tr = route.stt(clean, item.sample_rate)
+                        tr = Transcript(
+                            text=cloud_tr.text,
+                            language=cloud_tr.language,
+                            language_prob=cloud_tr.confidence,
+                            duration_s=len(clean) / max(1, item.sample_rate),
+                            latency_ms=0.0,
+                            segments=1,
+                        )
+                        self.metrics.counter("cloud_stt_ok")
+                    except CloudError as exc:
+                        self.metrics.counter("cloud_stt_failed")
+                        log.warning(
+                            "[%d] cloud STT failed (%s); falling back locally",
+                            item.id,
+                            exc,
+                        )
+                if tr is None:
+                    with self.metrics.timer("stt_ms"):
+                        tr = self.transcriber.transcribe(clean, item.sample_rate)
                 self.metrics.record("stt_rtf", tr.latency_ms / max(1.0, tr.duration_s * 1000))
                 self.metrics.record("stt_confidence", tr.confidence * 100)
                 if tr.confidence < 0.3 and tr.text.strip():
@@ -775,6 +825,29 @@ class Pipeline:
             return
 
         mode = "translate" if self.cfg.runtime.mode == "translate" else "rewrite"
+        route = getattr(self, "cloud_stages", None)
+        if route is not None and self.cfg.cloud.llm:
+            try:
+                with self.metrics.timer("cloud_llm_ms"):
+                    cloud_llm = route.llm(job.text, mode=mode)
+            except CloudError as exc:
+                self.metrics.counter("cloud_llm_failed")
+                log.warning("[%d] cloud LLM failed (%s)", job.id, exc)
+                if not getattr(self, "_llm_local_ready", False):
+                    self._emit_chunks(job, job.text, source="fallback")
+                    return
+            else:
+                out = cloud_llm.text.strip()
+                if not out or (
+                    mode == "rewrite" and not rewrite_preserves_content(job.text, out)
+                ):
+                    self.metrics.counter("cloud_llm_rejected")
+                    log.warning("[%d] cloud LLM output rejected; speaking transcript", job.id)
+                    self._emit_chunks(job, job.text, source="fallback")
+                    return
+                self.metrics.counter("cloud_llm_ok")
+                self._emit_chunks(job, out, source="llm")
+                return
         masked = self.glossary.protect(job.text)
         has_masks = bool(masked.mapping or masked.patterns)
         t0 = time.perf_counter()
@@ -972,9 +1045,22 @@ class Pipeline:
                 continue
             try:
                 t0 = time.perf_counter()
-                audio, sr = self.synthesizer.synthesize(
-                    job.text, profile=self.cfg.runtime.profile
-                )
+                route = getattr(self, "cloud_stages", None)
+                audio: np.ndarray | None = None
+                sr = 0
+                if route is not None and self.cfg.cloud.tts:
+                    try:
+                        with self.metrics.timer("cloud_tts_ms"):
+                            cloud_tts = route.tts(job.text)
+                        audio, sr = cloud_tts.audio, cloud_tts.sample_rate
+                        self.metrics.counter("cloud_tts_ok")
+                    except CloudError as exc:
+                        self.metrics.counter("cloud_tts_failed")
+                        log.warning("cloud TTS failed (%s); using local fallback", exc)
+                if audio is None:
+                    audio, sr = self.synthesizer.synthesize(
+                        job.text, profile=self.cfg.runtime.profile
+                    )
                 if audio.size == 0 or self._is_stale(job.generation):
                     continue
                 is_first_clause = job.id not in self._first_audio_at

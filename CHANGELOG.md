@@ -8,6 +8,19 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Hybrid cloud-first routing.** `cloud.url` with `cloud.stt/llm/tts` moves
+  individual stages to a relay; `prepare()` stops loading the local model for a
+  stage that is routed to the cloud, and only loads Piper as the TTS fallback.
+  New endpoints `/v1/stt`, `/v1/llm`, `/v1/tts` and `/v1/capabilities`; every
+  request has an `X-Request-ID`, bounded retries only for transport/5xx, and
+  structured errors. Cloud LLM output is checked with the existing
+  content-retention guard; cloud failures fall back to local stages or the
+  transcript. Capabilities report the TTS backend and hardware tier, not a GPU
+  claim. Real loopback stage numbers: STT 2.1-2.2 s for a 6.6 s clip, LLM
+  752 ms cold/1 ms cached, Piper TTS 86-89 ms. Chatterbox runs on the relay via
+  `--set tts.backend=chatterbox` but its `generate(text)` adapter is not
+  streaming, multilingual output is not claimed, reference-voice conditioning
+  is refused rather than faked, and none of the GPU path was run here.
 - **Your own cloud relay.** `aivoice cloud-serve` runs denoise/STT/LLM/TTS on
   the machine you choose (Azure, Google Compute Engine/Cloud Run, any box) and
   `aivoice run --cloud` / `aivoice once --cloud` forward each turn and play the

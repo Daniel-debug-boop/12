@@ -93,3 +93,88 @@ app, live `run --cloud` (no audio device in this container), throughput or
 multi-user use, cross-region/network latency, and a Shadow PC's audio path.
 Those need the real machines; the contract and the loopback numbers above are
 what can be checked here.
+
+## Hybrid routing: move stages, not the whole app
+
+A full-turn relay (`aivoice run --cloud URL`) loads no local models. A relay
+can also be used one stage at a time, which is the cloud-first default for a
+thin client that still wants local VAD and low-latency capture:
+
+```yaml
+cloud:
+  url: https://voice.example.com
+  stt: false        # keep local STT (or true to move recognition up)
+  llm: true         # no local LLM is loaded
+  tts: true         # no local premium TTS is loaded
+  fallback_local_tts: true   # Piper speaks if the cloud TTS fails
+  timeout_s: 30
+  retries: 1
+```
+
+The token stays in `AIVOICE_CLOUD_TOKEN`. With this configuration `prepare()`
+loads the local STT and a local TTS backend only as the fallback; the LLM is
+not loaded or downloaded at all. If `stt: true`, the transcriber is not loaded
+unless a cloud request fails and the local model happens to be installed.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /v1/turn` | whole utterance: STT + LLM + TTS |
+| `POST /v1/stt` | audio in, transcript/language/confidence out |
+| `POST /v1/llm` | text + mode (`rewrite`/`translate`) out |
+| `POST /v1/tts` | text in, PCM16 audio out |
+| `GET /v1/capabilities` | which stages are ready, TTS backend, hardware tier |
+| `GET /healthz` | liveness |
+
+Every request carries `X-Request-ID`; the client retries only transport errors
+and 5xx, up to `cloud.retries`, then gives up. 4xx is never retried.
+
+### Fallbacks
+
+* Cloud LLM failure: local LLM if it was loaded, otherwise the transcript is
+  spoken unchanged. A cloud rewrite that fails the existing content-retention
+  check is also replaced by the transcript.
+* Cloud TTS failure: the local backend (Piper in the low-end profile) speaks.
+* Cloud STT failure: local STT if available; the turn is lost only if both are
+  unavailable.
+* Full-turn cloud failure: the utterance is dropped with a warning rather than
+  playing a late reply, and the instant bypass still passes the raw microphone.
+
+### Chatterbox on the relay
+
+The repository already has a Chatterbox TTS adapter. Run it on the GPU box:
+
+```bash
+pip install chatterbox-tts          # on the RTX 3090 machine
+aivoice cloud-serve --set tts.backend=chatterbox --token-file ...
+```
+
+The adapter calls `ChatterboxTTS.from_pretrained(device="cuda" if available)`
+and `generate(text)`. That interface is **not streaming**: first audio waits for
+the whole generated clip. It also takes no language argument in this adapter,
+so this repository does not claim Urdu, Punjabi or other multilingual output
+from Chatterbox; only the local STT/LLM languages that are actually tested are
+claimed. The GPU path uses CUDA automatically; there is no CUDA device in this
+development VM, so the Chatterbox path is implemented but **not run or
+benchmarked here**.
+
+Reference voices: `cloud-serve --reference-voice file.wav` validates the file
+(size, 0.5–30 s, finite samples) and advertises it in `/v1/capabilities`.
+Conditioning is **not implemented**: a request with a non-empty `voice` is
+refused rather than silently ignored. `reference_voice_conditioning` is
+therefore `false` in capabilities.
+
+### Measured stage routes (loopback, real models)
+
+Relay backed by the real CPU pipeline (base.en STT, Qwen 1.5B LLM, Piper),
+same machine, one client:
+
+| Call | Latency | Result |
+|---|---|---|
+| STT, 6.6 s clip | 2123 ms / 2193 ms | correct transcript, confidence 1.00 |
+| LLM rewrite, cold / cached | 752 ms / 1 ms | punctuation restored |
+| TTS, 28 characters | 89 ms / 86 ms | 2.47 s @ 22.05 kHz, Piper |
+
+These are loopback numbers on a 4 vCPU VM with no GPU; they are not Chatterbox
+or RTX 3090 numbers, and the network path was localhost. GPU memory, first-audio
+latency for Chatterbox, concurrent users and cloud-region latency remain
+unmeasured.
