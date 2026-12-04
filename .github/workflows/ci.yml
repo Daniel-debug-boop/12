@@ -75,7 +75,20 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,piper]"
       - name: Test with coverage
-        run: python -m pytest --cov=aivoice --cov-report=term-missing
+        run: |
+          set -o pipefail
+          python -m pytest --cov=aivoice --cov-report=term-missing 2>&1 | tee /tmp/pytest.log
+      - name: Surface pytest failures as annotations
+        if: failure()
+        run: |
+          python - <<'PY'
+          import pathlib
+          p = pathlib.Path("/tmp/pytest.log")
+          if p.exists():
+              for line in p.read_text(errors="replace").splitlines():
+                  if line.startswith(("FAILED ", "ERROR ")):
+                      print(f"::error::{line[:900]}")
+          PY
 
   macos:
     name: macOS wheel + non-audio suite

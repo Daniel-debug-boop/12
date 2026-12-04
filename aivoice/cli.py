@@ -297,6 +297,9 @@ def build_parser() -> argparse.ArgumentParser:
 # --------------------------------------------------------------------------- #
 def _cfg(args) -> Config:
     cfg = load_config(getattr(args, "config", None), overrides=getattr(args, "set", ()) or ())
+    env_url = os.environ.get("AIVOICE_CLOUD_URL")
+    if env_url and not cfg.cloud.url:
+        cfg.cloud.url = env_url
     if getattr(args, "log_level", None):
         cfg.runtime.log_level = args.log_level.upper()
     setup_logging(cfg.runtime.log_level, quiet=getattr(args, "quiet", False))

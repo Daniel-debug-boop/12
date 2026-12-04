@@ -564,6 +564,7 @@ def pipeline_handlers(
     voice_info: dict[str, Any] | None = None
     if reference_voice:
         voice_info = validate_reference_voice(reference_voice)
+        pipe.cfg.tts.voice_ref = str(Path(reference_voice).expanduser())
 
     def stt(pcm: np.ndarray, sample_rate: int, language: str) -> SttReply:
         tr = pipe.transcriber.transcribe(pcm, sample_rate)
@@ -584,10 +585,15 @@ def pipeline_handlers(
 
     def tts(text: str, voice: str) -> TtsReply:
         if voice:
-            raise CloudError(
-                "reference-voice conditioning is not implemented by this TTS adapter; "
-                "leave voice empty"
-            )
+            ref = Path(pipe.cfg.resolve(pipe.cfg.tts.voice_ref))
+            if voice not in (ref.name, str(ref)):
+                raise CloudError("unknown reference voice")
+            if pipe.synthesizer.backend != "chatterbox":
+                raise CloudError(
+                    "reference-voice conditioning requires tts.backend=chatterbox"
+                )
+            if not ref.is_file():
+                raise CloudError("reference voice is not available on this relay")
         audio, rate = pipe.synthesizer.synthesize(
             text, profile=pipe.cfg.runtime.profile
         )
@@ -605,7 +611,9 @@ def pipeline_handlers(
         "llm": bool(pipe.cfg.llm.enabled),
         "tts_backend": pipe.synthesizer.backend,
         "reference_voice": voice_info,
-        "reference_voice_conditioning": False,
+        "reference_voice_conditioning": bool(
+            voice_info and pipe.synthesizer.backend == "chatterbox"
+        ),
         "hardware": {
             "cpu_count": hw.cpu_count,
             "ram_gb": hw.ram_gb,

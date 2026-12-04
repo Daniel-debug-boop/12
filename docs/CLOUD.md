@@ -111,7 +111,14 @@ cloud:
   retries: 1
 ```
 
-The token stays in `AIVOICE_CLOUD_TOKEN`. With this configuration `prepare()`
+Set `AIVOICE_CLOUD_URL` instead of writing YAML; the token stays in
+`AIVOICE_CLOUD_TOKEN`. Leaving `stt/llm/tts` unset means **adaptive**: with a
+URL configured, LLM and TTS go to the cloud on every tier, and STT goes to the
+cloud only on `entry_cpu` hardware (4 GB-class, few cores) where the local model
+would be the bottleneck. Set `stt: false` to keep recognition local on a small
+machine, or `stt: true` to force it up.
+
+With this configuration `prepare()`
 loads the local STT and a local TTS backend only as the fallback; the LLM is
 not loaded or downloaded at all. If `stt: true`, the transcriber is not loaded
 unless a cloud request fails and the local model happens to be installed.
@@ -158,10 +165,15 @@ development VM, so the Chatterbox path is implemented but **not run or
 benchmarked here**.
 
 Reference voices: `cloud-serve --reference-voice file.wav` validates the file
-(size, 0.5–30 s, finite samples) and advertises it in `/v1/capabilities`.
-Conditioning is **not implemented**: a request with a non-empty `voice` is
-refused rather than silently ignored. `reference_voice_conditioning` is
-therefore `false` in capabilities.
+(size, 0.5–30 s, finite samples), sets `tts.voice_ref`, and advertises it in
+`/v1/capabilities`. With `tts.backend=chatterbox`, the adapter passes
+`audio_prompt_path=<validated wav>` to `generate()`, so the same speaker is
+conditioned per request. An unknown `voice` name, or a non-Chatterbox backend,
+is refused with a structured error. `reference_voice_conditioning` is `true`
+only when the backend is Chatterbox and a voice passed validation. This
+path is code-complete but untested without the `chatterbox-tts` package/CUDA;
+an older Chatterbox without the `audio_prompt_path` keyword raises a clear
+`StageError` instead of silently using the default voice.
 
 ### Measured stage routes (loopback, real models)
 

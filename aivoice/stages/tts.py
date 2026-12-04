@@ -210,6 +210,29 @@ class Synthesizer:
             model.name, threads, (time.perf_counter() - t0) * 1000,
         )
 
+    def _chatterbox_generate(self, text: str):
+        """Generate with the optional reference prompt when one is configured.
+
+        Chatterbox's documented `generate(text, audio_prompt_path=...)` conditions
+        the voice on a WAV. Older installs without that keyword are told so rather
+        than silently producing a different voice.
+        """
+        kwargs: dict[str, str] = {}
+        if self.cfg.voice_ref:
+            ref = self._path(self.cfg.voice_ref)
+            if ref.exists():
+                kwargs["audio_prompt_path"] = str(ref)
+            else:
+                log.warning("tts.voice_ref %s does not exist; using the model default voice", ref)
+        try:
+            return self._chatterbox.generate(text, **kwargs)
+        except TypeError as exc:
+            if kwargs:
+                raise StageError(
+                    "installed chatterbox does not accept audio_prompt_path"
+                ) from exc
+            raise
+
     def _load_chatterbox(self) -> None:
         try:
             import torch
@@ -259,7 +282,7 @@ class Synthesizer:
             assert self._chatterbox is not None
             try:
                 with self._lock:
-                    wav = self._chatterbox.generate(text)
+                    wav = self._chatterbox_generate(text)
             except Exception as exc:
                 raise StageError(f"Chatterbox synthesis failed: {exc}") from exc
             if hasattr(wav, "detach"):

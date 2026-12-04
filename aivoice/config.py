@@ -364,11 +364,24 @@ class CloudConfig:
     token: str = ""
     timeout_s: float = 30.0
     retries: int = 1
-    stt: bool = False
-    llm: bool = True
-    tts: bool = True
+    # None means adaptive: STT goes to the cloud only on entry_cpu hardware,
+    # LLM/TTS go to the cloud whenever a URL is configured.
+    stt: bool | None = None
+    llm: bool | None = None
+    tts: bool | None = None
     fallback_local_tts: bool = True
     reference_voice: str = ""
+
+    def route(self, stage: str, tier: str = "mid_tier") -> bool:
+        """Resolve one stage's destination; no URL means everything local."""
+        if not self.url:
+            return False
+        value = getattr(self, stage)
+        if value is not None:
+            return bool(value)
+        if stage == "stt":
+            return tier == "entry_cpu"
+        return True
 
 
 @dataclass

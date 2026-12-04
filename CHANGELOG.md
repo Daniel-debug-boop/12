@@ -19,8 +19,12 @@ All notable changes are recorded here. The format follows
   claim. Real loopback stage numbers: STT 2.1-2.2 s for a 6.6 s clip, LLM
   752 ms cold/1 ms cached, Piper TTS 86-89 ms. Chatterbox runs on the relay via
   `--set tts.backend=chatterbox` but its `generate(text)` adapter is not
-  streaming, multilingual output is not claimed, reference-voice conditioning
-  is refused rather than faked, and none of the GPU path was run here.
+  streaming and multilingual output is not claimed. `tts.voice_ref` is now
+  passed to Chatterbox as `audio_prompt_path` and the relay accepts a validated
+  `--reference-voice`; unknown voices and non-Chatterbox backends are refused.
+  None of the GPU path was run here. `AIVOICE_CLOUD_URL` configures the relay
+  without YAML, and unset stage flags are adaptive: cloud LLM/TTS on every tier,
+  cloud STT only on `entry_cpu`.
 - **Your own cloud relay.** `aivoice cloud-serve` runs denoise/STT/LLM/TTS on
   the machine you choose (Azure, Google Compute Engine/Cloud Run, any box) and
   `aivoice run --cloud` / `aivoice once --cloud` forward each turn and play the

@@ -189,3 +189,90 @@ def test_pipeline_builds_a_stage_route_from_config() -> None:
     assert pipe.cloud_stages is not None
     assert pipe.cloud_stages.url == "http://127.0.0.1:9"
     assert pipe.cloud_stages.retries == 1
+
+
+def test_hardware_adaptive_cloud_routes() -> None:
+    from aivoice.config import CloudConfig
+
+    local = CloudConfig()
+    assert local.route("stt", "entry_cpu") is False
+    assert local.route("llm", "entry_cpu") is False
+
+    cloud = CloudConfig(url="https://voice.example.com")
+    assert cloud.route("stt", "entry_cpu") is True
+    assert cloud.route("stt", "mid_tier") is False
+    assert cloud.route("stt", "gpu_ultra") is False
+    assert cloud.route("llm", "mid_tier") is True
+    assert cloud.route("tts", "entry_cpu") is True
+
+    forced = CloudConfig(url="https://voice.example.com", stt=True, llm=False)
+    assert forced.route("stt", "gpu_ultra") is True
+    assert forced.route("llm", "gpu_ultra") is False
+
+
+def test_chatterbox_uses_the_reference_prompt(tmp_path) -> None:
+    from aivoice.audio.io import write_wav
+    from aivoice.config import TtsConfig
+    from aivoice.errors import StageError
+    from aivoice.stages.tts import Synthesizer
+
+    ref = tmp_path / "voice.wav"
+    write_wav(ref, np.zeros(1600, dtype=np.float32), 16000)
+
+    calls = {}
+
+    class Fake:
+        sr = 16000
+
+        def generate(self, text, **kwargs):
+            calls.update(kwargs)
+            return np.zeros(80, dtype=np.float32)
+
+    synth = Synthesizer.__new__(Synthesizer)
+    synth.cfg = TtsConfig(voice_ref=str(ref), backend="chatterbox")
+    synth._chatterbox = Fake()
+    synth._lock = __import__("threading").Lock()
+    synth._sr = 16000
+    synth._chatterbox_generate("hello")
+    assert calls["audio_prompt_path"] == str(ref)
+
+    def reject(self, text, **kwargs):
+        raise TypeError("unexpected keyword")
+
+    synth._chatterbox.generate = reject.__get__(synth._chatterbox, type(synth._chatterbox))
+    with pytest.raises(StageError):
+        synth._chatterbox_generate("hello")
+
+
+def test_relay_refuses_unknown_reference_voices(tmp_path) -> None:
+    from types import SimpleNamespace
+
+    from aivoice.audio.io import write_wav
+    from aivoice.cloud import pipeline_handlers
+
+    ref = tmp_path / "voice.wav"
+    write_wav(ref, np.zeros(16000, dtype=np.float32), 16000)
+
+    class FakeSynth:
+        backend = "chatterbox"
+
+        def synthesize(self, text, *, profile):
+            return np.zeros(160, dtype=np.float32), 16000
+
+    pipe = SimpleNamespace(
+        cfg=SimpleNamespace(
+            resolve=lambda p: tmp_path / p if not str(p).startswith("/") else p,
+            tts=SimpleNamespace(voice_ref=str(ref)),
+            runtime=SimpleNamespace(profile="balanced"),
+            llm=SimpleNamespace(enabled=True),
+        ),
+        synthesizer=FakeSynth(),
+        rewriter=None,
+        transcriber=None,
+    )
+    handlers = pipeline_handlers(pipe, reference_voice=ref)
+    assert handlers["capabilities"]["reference_voice_conditioning"] is True
+    reply = handlers["tts"]("hi", ref.name)
+    assert reply.audio.size == 160
+    with pytest.raises(CloudError):
+        handlers["tts"]("hi", "someone-else.wav")

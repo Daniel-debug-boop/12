@@ -36,6 +36,7 @@ from .config import Config
 from .cue import Cue
 from .errors import AIVoiceError, AudioRecoveryError, ModelMissingError, StageError
 from .governor import QualityGovernor
+from .hardware import detect_hardware
 from .metrics import Metrics
 from .ptt import KeyListener, PttSegmenter, PttSocket, StdinToggle
 from .stages.denoise import build_denoiser
@@ -101,6 +102,7 @@ class Pipeline:
     ) -> None:
         self.cfg = cfg
         self.cloud = cloud
+        self.hardware_tier = detect_hardware().tier
         self.cloud_stages: CloudClient | None = None
         if cloud is None and cfg.cloud.url:
             self.cloud_stages = CloudClient(
@@ -192,9 +194,9 @@ class Pipeline:
             return self
         log.info("loading models...")
         route = getattr(self, "cloud_stages", None)
-        cloud_stt = route is not None and self.cfg.cloud.stt
-        cloud_llm = route is not None and self.cfg.cloud.llm
-        cloud_tts = route is not None and self.cfg.cloud.tts
+        cloud_stt = route is not None and self.cfg.cloud.route("stt", self.hardware_tier)
+        cloud_llm = route is not None and self.cfg.cloud.route("llm", self.hardware_tier)
+        cloud_tts = route is not None and self.cfg.cloud.route("tts", self.hardware_tier)
         if not cloud_stt:
             self.transcriber.load()
             self.transcriber.warmup()
@@ -695,7 +697,7 @@ class Pipeline:
                     clean = self._denoise(item.audio, item.sample_rate)
                 route = getattr(self, "cloud_stages", None)
                 tr = None
-                if route is not None and self.cfg.cloud.stt:
+                if route is not None and self.cfg.cloud.route("stt", self.hardware_tier):
                     try:
                         with self.metrics.timer("cloud_stt_ms"):
                             cloud_tr = route.stt(clean, item.sample_rate)
@@ -826,7 +828,7 @@ class Pipeline:
 
         mode = "translate" if self.cfg.runtime.mode == "translate" else "rewrite"
         route = getattr(self, "cloud_stages", None)
-        if route is not None and self.cfg.cloud.llm:
+        if route is not None and self.cfg.cloud.route("llm", self.hardware_tier):
             try:
                 with self.metrics.timer("cloud_llm_ms"):
                     cloud_llm = route.llm(job.text, mode=mode)
@@ -1048,7 +1050,7 @@ class Pipeline:
                 route = getattr(self, "cloud_stages", None)
                 audio: np.ndarray | None = None
                 sr = 0
-                if route is not None and self.cfg.cloud.tts:
+                if route is not None and self.cfg.cloud.route("tts", self.hardware_tier):
                     try:
                         with self.metrics.timer("cloud_tts_ms"):
                             cloud_tts = route.tts(job.text)
