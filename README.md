@@ -101,8 +101,14 @@ and releasing the key resumes the AI. Counters: `bypass_engaged`,
 | LLM | Qwen2.5-1.5B Instruct Q4_K_M | 1.8 s | 2.0 s |
 | TTS | Piper medium ONNX | 0.4 s | 0.5 s |
 
+Measured here on the 4 vCPU / 8 GB VM, with an overloaded run and the governor:
+first audio p50 1326 ms / p95 1534 ms idle, 5872 / 9017 ms with three busy
+threads, +405 ms/turn drift there versus +10.7 ms/turn idle; startup RAM 86 MB,
+3.24 GB after load, 2.40 GB after shutdown. Full numbers, caveats and the
+installation checks: [`docs/MEASUREMENTS.md`](docs/MEASUREMENTS.md).
+
 Full tables, host-load caveats and deliberate non-changes:
-[`docs/BENCHMARK.md`](docs/BENCHMARK.md) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+[`docs/BENCHMARK.md`](docs/BENCHMARK.md) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · [`docs/MEASUREMENTS.md`](docs/MEASUREMENTS.md).
 
 ---
 

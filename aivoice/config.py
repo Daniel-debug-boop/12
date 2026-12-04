@@ -306,6 +306,19 @@ class PacksConfig:
 
 
 @dataclass
+class GovernorConfig:
+    """Adaptive quality: optional work is dropped while the CPU is short."""
+
+    enabled: bool = True
+    cpu_high_pct: float = 80.0  # percent of the whole machine, not one core
+    cpu_low_pct: float = 55.0
+    latency_high_ms: float = 4000.0  # first audio; baseline p95 is ~1534 ms
+    latency_low_ms: float = 2500.0
+    promote_after_s: float = 2.0  # sustained over the high threshold
+    demote_after_s: float = 6.0  # sustained below the low threshold
+
+
+@dataclass
 class RuntimeConfig:
     mode: str = "assistant"  # assistant | translate | passthrough
     barge_in: bool = True
@@ -327,6 +340,7 @@ class RuntimeConfig:
     # is unavailable. The AI reply is flushed, not replayed late.
     bypass_key: str = ""
     bypass_socket: str | None = None
+    governor: GovernorConfig = field(default_factory=GovernorConfig)
     # Processing feedback (terminal status line and/or desktop notification).
     status_cue: str = "terminal"  # terminal | notify | both | none
     notify: bool = False

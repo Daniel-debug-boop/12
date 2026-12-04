@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import hashlib
+from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from aivoice import cli, download
 from aivoice.config import Config
+from aivoice.errors import ModelMissingError
 
 
 def _selected_groups(monkeypatch, tmp_path, cfg: Config) -> list[str]:
@@ -96,3 +101,34 @@ def test_download_command_only_skips_the_config(monkeypatch):
         "tier": "entry_cpu",
         "groups": None,
     }
+
+
+def _artifact(url: Path, sha: str) -> download.Artifact:
+    return download.Artifact(
+        group="stt", name="tiny model", dest="tiny/model.bin",
+        url=url.as_uri(), size=0, sha256=sha,
+    )
+
+
+def test_a_corrupted_file_is_rejected_with_the_checksum(monkeypatch, tmp_path):
+    monkeypatch.setattr(download, "MODELS_DIR", tmp_path / "models")
+    source = tmp_path / "source.bin"
+    source.write_bytes(b"not the model")
+    art = _artifact(source, hashlib.sha256(b"the real model").hexdigest())
+
+    with pytest.raises(ModelMissingError) as err:
+        download.download_one(art, verify=True, force=True)
+    assert "checksum mismatch" in str(err.value)
+    assert not (tmp_path / "models" / art.dest).exists()
+
+
+def test_a_custom_model_directory_is_used(monkeypatch, tmp_path):
+    custom = tmp_path / "my-models"
+    monkeypatch.setattr(download, "MODELS_DIR", custom)
+    source = tmp_path / "source.bin"
+    source.write_bytes(b"weights")
+    art = _artifact(source, hashlib.sha256(b"weights").hexdigest())
+
+    assert download.download_one(art, verify=True) is True
+    assert (custom / art.dest).read_bytes() == b"weights"
+    assert download.download_one(art, verify=True) is False

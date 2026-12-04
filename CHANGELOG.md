@@ -8,6 +8,19 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Adaptive quality governor.** Baselines were collected first: idle first audio
+  p50 1326 / p95 1534 ms, +10.7 ms/turn drift; with three busy threads
+  5872 / 9017 ms and **+405 ms/turn**. Only then does the governor promote,
+  after 2 s over 80 % of the machine or 4000 ms first audio: level 1 fast-skips
+  the LLM (the words still come out), level 2 also uses STT beam 1 and raw
+  frames (denoise off). It demotes after 6 s at 55 % / 2500 ms and `stop()`
+  restores. In the overloaded run the governed drift is −282 ms/turn: growth
+  stops, though p50 does not improve. `scripts/bench_pipeline_latency.py`
+  measures first audio, p50/p95/max, RAM, CPU, cold-vs-warm, drift and the
+  CPU-only path. `docs/MEASUREMENTS.md` holds every number and the fresh-prefix
+  installation checks (`install.sh --simulate`, SHA-256 `download --verify`,
+  setup twice, selftest, support bundle); live `aivoice run` stops at PortAudio
+  in this container.
 - **Instant bypass: a hotkey sends the raw microphone to the output.**
   `--bypass-key` (hold; needs optional `pynput`) or `--bypass-socket`
   (`down`/`up`/`toggle`) flush the stale reply through `AudioPlayer.flush()`

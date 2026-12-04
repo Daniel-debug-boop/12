@@ -34,6 +34,7 @@ from .autoprofile import ProfileWatcher
 from .config import Config
 from .cue import Cue
 from .errors import AIVoiceError, AudioRecoveryError, ModelMissingError, StageError
+from .governor import QualityGovernor
 from .metrics import Metrics
 from .ptt import KeyListener, PttSegmenter, PttSocket, StdinToggle
 from .stages.denoise import build_denoiser
@@ -96,6 +97,11 @@ class Pipeline:
         self.glossary = Glossary.load(cfg.resolve(cfg.llm.glossary_path))
         self.denoiser = build_denoiser(cfg.denoise)
         self.transcriber = Transcriber(cfg.stt, glossary_prompt=self.glossary.stt_prompt())
+        self.governor = QualityGovernor(
+            cfg.runtime.governor, apply=self._apply_governor_level
+        )
+        self._governor_llm_off = False
+        self._lean_beam: int | None = None
         self.rewriter = Rewriter(cfg.llm)
         self.synthesizer = Synthesizer(cfg.tts)
         self.player: Any = None
@@ -412,11 +418,31 @@ class Pipeline:
                     return
                 if self._fatal:
                     return
+                self.governor.observe()
                 self._check_health_once()
         finally:
             # Always observable, including the early returns above, so shutdown
             # can wait for the watchdog instead of guessing.
             self._health_done.set()
+
+    def _denoise(self, audio: np.ndarray, sample_rate: int) -> np.ndarray:
+        """Denoise unless the governor dropped it to keep speech flowing."""
+        governor = getattr(self, "governor", None)
+        if governor is not None and governor.skip_denoise:
+            return np.asarray(audio, dtype=np.float32)
+        return self.denoiser.process(audio, sample_rate)
+
+    def _apply_governor_level(self, level: int) -> None:
+        """Apply a governor level: no LLM, then lean STT + no denoise."""
+        self._governor_llm_off = level >= 1
+        lean = level >= 2
+        if lean and self._lean_beam is None:
+            self._lean_beam = self.transcriber.cfg.beam_size
+            self.transcriber.cfg.beam_size = 1
+        elif not lean and self._lean_beam is not None:
+            self.transcriber.cfg.beam_size = self._lean_beam
+            self._lean_beam = None
+        self.metrics.counter(f"governor_level_{level}")
 
     def _on_profile(self, name: str, window: str, applied: dict) -> None:
         log.info("auto profile -> %s (%s)", name, window or "no window")
@@ -621,7 +647,7 @@ class Pipeline:
                 continue
             try:
                 with self.metrics.timer("denoise_ms"):
-                    clean = self.denoiser.process(item.audio, item.sample_rate)
+                    clean = self._denoise(item.audio, item.sample_rate)
                 with self.metrics.timer("stt_ms"):
                     tr = self.transcriber.transcribe(clean, item.sample_rate)
                 self.metrics.record("stt_rtf", tr.latency_ms / max(1.0, tr.duration_s * 1000))
@@ -722,6 +748,11 @@ class Pipeline:
                 self._emit_chunks(job, decision.text, source="skip")
                 return
         if not self.cfg.llm.enabled or self.cfg.runtime.mode == "passthrough":
+            self._emit_chunks(job, job.text, source="skip")
+            return
+        if getattr(self, "_governor_llm_off", False):
+            # Adaptive quality: the words still come out, uncorrected.
+            self.metrics.counter("governor_llm_off")
             self._emit_chunks(job, job.text, source="skip")
             return
 
@@ -1031,6 +1062,7 @@ class Pipeline:
         language: str | None = None,
     ) -> FileResult:
         self.prepare()
+        started = time.perf_counter()
         audio, sr = read_wav(input_path, target_rate=16000)
         result = FileResult()
         if use_vad:
@@ -1050,7 +1082,7 @@ class Pipeline:
 
         for idx, s in enumerate(segments):
             t_start = time.perf_counter()
-            clean = self.denoiser.process(s.audio, s.sample_rate)
+            clean = self._denoise(s.audio, s.sample_rate)
             tr = self.transcriber.transcribe(clean, s.sample_rate, language=language)
             result.transcript += (" " if result.transcript else "") + tr.text
             result.language = tr.language
@@ -1067,7 +1099,11 @@ class Pipeline:
             if decision.action is Action.DROP:
                 continue
             final = corrected
-            if decision.action is Action.REWRITE and self.cfg.llm.enabled:
+            if (
+                decision.action is Action.REWRITE
+                and self.cfg.llm.enabled
+                and not getattr(self, "_governor_llm_off", False)
+            ):
                 masked = self.glossary.protect(corrected)
                 mode = "translate" if self.cfg.runtime.mode == "translate" else "rewrite"
                 try:
@@ -1081,6 +1117,9 @@ class Pipeline:
                     self.metrics.counter("llm_failed")
                     result.reason = f"llm-unavailable: {exc}"
                     final = corrected
+            if decision.action is Action.REWRITE and getattr(self, "_governor_llm_off", False):
+                result.reason = "governor: llm off"
+                self.metrics.counter("governor_llm_off")
             result.output_text += (" " if result.output_text else "") + final
             chunks = SentenceChunker(
                 min_chars=18, max_chars=min(110, self.cfg.tts.max_chars)
@@ -1093,7 +1132,14 @@ class Pipeline:
                 if a.size:
                     rendered.append(a)
                     out_sr = asr
+                    if "first_audio_ms" not in result.timings:
+                        # Speech end -> first synthesised sample, measured
+                        # inside the same call, not summed from stage timers.
+                        result.timings["first_audio_ms"] = (time.perf_counter() - started) * 1000
             result.timings[f"utterance_{idx}_ms"] = (time.perf_counter() - t_start) * 1000
+            observer = getattr(self, "governor", None)
+            if observer is not None:
+                observer.observe(latency_ms=result.timings.get("first_audio_ms"))
 
         if rendered:
             gap = np.zeros(int(0.06 * out_sr), dtype=np.float32)
@@ -1105,6 +1151,7 @@ class Pipeline:
         else:
             write_wav(output_path, np.zeros(0, dtype=np.float32), out_sr)
             result.output_wav = str(output_path)
+        result.timings["total_ms"] = (time.perf_counter() - started) * 1000
         return result
 
     def say(self, text: str, *, output_wav: str | Path | None = None) -> None:
