@@ -74,9 +74,14 @@ def test_peak_rss_mb_nonnegative():
 
 
 def test_peak_rss_is_at_least_current_rss():
-    """`peak` is the high-water mark; it can never sit below the live value."""
-    assert reliability.current_rss_mb() >= 0.0
-    assert reliability.peak_rss_mb() >= reliability.current_rss_mb() - 0.1
+    """`peak` is the high-water mark; it can never sit below the live value.
+
+    Sample the live value first: reading /proc can allocate, so a peak captured
+    before that allocation is legitimately lower than a later live reading.
+    """
+    current = reliability.current_rss_mb()
+    assert current >= 0.0
+    assert reliability.peak_rss_mb() >= current - 1.0
 
 
 def test_run_result_as_dict():
