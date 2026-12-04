@@ -158,7 +158,11 @@ def reference_for(source: str | Path) -> str | None:
 # --------------------------------------------------------------------------- #
 # Scoring
 # --------------------------------------------------------------------------- #
-_TOKEN_RE = re.compile(r"[a-z0-9']+")
+# Unicode words: Urdu/Devanagari must survive normalisation. The old
+# `[a-z0-9']+` silently dropped every non-Latin token, so an Urdu reference and
+# hypothesis both became empty and `corpus_wer` reported 0.0 - a fake perfect
+# score instead of a measurement.
+_TOKEN_RE = re.compile(r"[^\W_]+(?:['’][^\W_]+)*", re.UNICODE)
 _CONTRACTIONS = {
     "let's": "let us",
     "it's": "it is",

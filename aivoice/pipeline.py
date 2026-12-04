@@ -609,6 +609,7 @@ class Pipeline:
                 min_words_for_llm=fs.min_words_for_llm,
                 drop_fillers=fs.drop_fillers,
                 skip_if_grammatical=fs.skip_if_grammatical,
+                force_rewrite=self.cfg.runtime.mode == "translate",
             ) if fs.enabled else None
         if decision is not None:
             self.metrics.record("guard_us", decision.elapsed_ms * 1000)
@@ -653,9 +654,15 @@ class Pipeline:
         if has_masks:
             # Correctness over latency: validate the whole rewrite before speaking
             # so a dropped name/price can fall back to the transcript.
-            raw = self.rewriter.rewrite(
-                masked.text, mode=mode, should_stop=lambda: self._is_stale(job.generation)
-            )
+            try:
+                raw = self.rewriter.rewrite(
+                    masked.text, mode=mode, should_stop=lambda: self._is_stale(job.generation)
+                )
+            except AIVoiceError as exc:
+                self.metrics.counter("llm_failed")
+                log.warning("[%d] LLM unavailable (%s); speaking the transcript", job.id, exc)
+                self._emit_chunks(job, job.text, source="fallback")
+                return
             final = self.glossary.apply_llm_output(job.text, raw, masked)
             safe_chunker = SentenceChunker(
                 min_chars=18, max_chars=min(110, self.cfg.tts.max_chars),
@@ -691,26 +698,38 @@ class Pipeline:
                 for chunk in chunker.feed("".join(held)):
                     speak(chunk)
 
-            for piece in self.rewriter.stream(
-                masked.text, mode=mode, should_stop=lambda: self._is_stale(job.generation)
-            ):
-                if first_token_at is None:
-                    first_token_at = time.perf_counter()
-                    self.metrics.record("llm_first_token_ms", (first_token_at - t0) * 1000)
-                pieces.append(piece)
-                if released:
-                    for chunk in chunker.feed(piece):
-                        speak(chunk)
-                else:
-                    held.append(piece)
-                    partial = _trim_runaway(clean_llm_text("".join(held)), job.text)
-                    if partial_rewrite_is_viable(job.text, partial):
-                        release_held()
-                if self._is_stale(job.generation):
-                    break
+            failed: AIVoiceError | None = None
+            try:
+                for piece in self.rewriter.stream(
+                    masked.text, mode=mode, should_stop=lambda: self._is_stale(job.generation)
+                ):
+                    if first_token_at is None:
+                        first_token_at = time.perf_counter()
+                        self.metrics.record("llm_first_token_ms", (first_token_at - t0) * 1000)
+                    pieces.append(piece)
+                    if released:
+                        for chunk in chunker.feed(piece):
+                            speak(chunk)
+                    else:
+                        held.append(piece)
+                        partial = _trim_runaway(clean_llm_text("".join(held)), job.text)
+                        if partial_rewrite_is_viable(job.text, partial):
+                            release_held()
+                    if self._is_stale(job.generation):
+                        break
+            except AIVoiceError as exc:
+                # A missing or crashed LLM must not drop the turn. Nothing was
+                # spoken before validation, so the transcript can still go out.
+                failed = exc
+                self.metrics.counter("llm_failed")
+                log.warning("[%d] LLM unavailable (%s); speaking the transcript", job.id, exc)
 
             candidate = _trim_runaway(clean_llm_text("".join(pieces)), job.text)
-            if released:
+            if failed is not None and not released:
+                final = job.text
+                for chunk in chunker.feed(final) + chunker.flush():
+                    speak(chunk, source="fallback")
+            elif released:
                 for chunk in chunker.flush():
                     speak(chunk)
                 final = candidate or job.text
@@ -728,12 +747,19 @@ class Pipeline:
                 for chunk in safe_chunker.feed(final) + safe_chunker.flush():
                     speak(chunk, source="llm" if accepted else "fallback")
         else:
-            for piece in self.rewriter.stream(
-                masked.text, mode=mode, should_stop=lambda: self._is_stale(job.generation)
-            ):
-                on_piece(piece)
-                if self._is_stale(job.generation):
-                    break
+            try:
+                for piece in self.rewriter.stream(
+                    masked.text, mode=mode, should_stop=lambda: self._is_stale(job.generation)
+                ):
+                    on_piece(piece)
+                    if self._is_stale(job.generation):
+                        break
+            except AIVoiceError as exc:
+                self.metrics.counter("llm_failed")
+                log.warning("[%d] LLM unavailable (%s); speaking the transcript", job.id, exc)
+                if not emitted_any and not self._is_stale(job.generation):
+                    self._emit_chunks(job, job.text, source="fallback")
+                return
             tail = chunker.flush()
             for chunk in tail:
                 emitted_any = True
@@ -935,6 +961,7 @@ class Pipeline:
                 min_words_for_llm=self.cfg.llm.fast_skip.min_words_for_llm,
                 drop_fillers=self.cfg.llm.fast_skip.drop_fillers,
                 skip_if_grammatical=self.cfg.llm.fast_skip.skip_if_grammatical,
+                force_rewrite=self.cfg.runtime.mode == "translate",
             )
             result.action, result.reason = decision.action.value, decision.reason
             if decision.action is Action.DROP:
@@ -943,8 +970,17 @@ class Pipeline:
             if decision.action is Action.REWRITE and self.cfg.llm.enabled:
                 masked = self.glossary.protect(corrected)
                 mode = "translate" if self.cfg.runtime.mode == "translate" else "rewrite"
-                raw = self.rewriter.rewrite(masked.text, mode=mode)
-                final = self.glossary.apply_llm_output(corrected, raw, masked)
+                try:
+                    raw = self.rewriter.rewrite(masked.text, mode=mode)
+                    final = self.glossary.apply_llm_output(corrected, raw, masked)
+                except AIVoiceError as exc:
+                    # The turn must go through: a missing or crashed LLM leaves
+                    # the corrected transcript as the spoken text, and the
+                    # report names why instead of dropping the utterance.
+                    log.warning("LLM unavailable (%s); speaking the transcript", exc)
+                    self.metrics.counter("llm_failed")
+                    result.reason = f"llm-unavailable: {exc}"
+                    final = corrected
             result.output_text += (" " if result.output_text else "") + final
             chunks = SentenceChunker(
                 min_chars=18, max_chars=min(110, self.cfg.tts.max_chars)

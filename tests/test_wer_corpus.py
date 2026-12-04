@@ -10,6 +10,7 @@ import soundfile as sf
 
 from aivoice.audio.reliability import mix_snr
 from aivoice.audio.wer_corpus import (
+    NOISE_KINDS,
     SNR_LEVELS,
     CorpusMissingError,
     corpus_wer,
@@ -122,6 +123,32 @@ def test_mixed_noise_lands_on_the_requested_snr() -> None:
         mixed = mix_snr(speech, noise, target)
         measured = measure_snr_db(speech, mixed - speech)
         assert measured == pytest.approx(target, abs=0.5)
+
+
+def test_normalize_keeps_non_latin_words() -> None:
+    """An Urdu reference used to normalise to nothing, so WER read 0.0."""
+    from aivoice.audio.noizeus import normalize
+
+    tokens = normalize("بڑا پیارا شیر ہے")
+    assert tokens == ["بڑا", "پیارا", "شیر", "ہے"]
+    ref = "بڑا پیارا شیر ہے"
+    hyp = "بڑا پیارا شیر ہیں"
+    assert edit_ops(ref, hyp)["errors"] == 1
+    assert edit_ops(ref, hyp)["reference_words"] == 4
+
+
+def test_noise_kinds_are_seeded_and_distinct() -> None:
+    """Each noise spectrum is reproducible, unit-RMS and not another one."""
+    signals = {kind: deterministic_noise(16000, seed=3, kind=kind) for kind in NOISE_KINDS}
+    for kind, signal in signals.items():
+        again = deterministic_noise(16000, seed=3, kind=kind)
+        assert np.array_equal(signal, again), f"{kind} is not seeded"
+        rms = float(np.sqrt(np.mean(signal * signal)))
+        assert rms == pytest.approx(1.0, abs=1e-3), (kind, rms)
+    assert not np.array_equal(signals["white"], signals["pink"])
+    assert not np.array_equal(signals["pink"], signals["babble"])
+    with pytest.raises(ValueError):
+        deterministic_noise(160, kind="nope")
 
 
 def test_benchmark_script_refuses_a_missing_model() -> None:

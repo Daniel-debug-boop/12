@@ -20,6 +20,7 @@ Concepts
 from __future__ import annotations
 
 import math
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -296,7 +297,8 @@ class RunResult:
         }
 
 
-def peak_rss_mb() -> float:
+def current_rss_mb() -> float:
+    """Resident set size right now (MB). This is not the peak: it can fall."""
     try:
         import psutil
 
@@ -310,6 +312,23 @@ def peak_rss_mb() -> float:
             return 0.0
 
 
+def peak_rss_mb() -> float:
+    """Highest RSS the process has reached (MB), from the kernel's high-water mark.
+
+    ``current_rss_mb()`` returns the live value; this never falls, so it is the
+    memory a benchmark must report as its ceiling.
+    """
+    try:
+        import resource
+
+        peak = float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    except Exception:  # noqa: BLE001
+        return current_rss_mb()
+    if sys.platform == "darwin":  # ru_maxrss is bytes on macOS, KiB on Linux
+        return peak / (1024 * 1024)
+    return peak / 1024.0
+
+
 __all__ = [
     "CONDITIONS",
     "DISTANCE_GAINS",
@@ -318,6 +337,7 @@ __all__ = [
     "RunResult",
     "apply_distance",
     "compute_wer",
+    "current_rss_mb",
     "inject_dropout",
     "measure_lag",
     "mix_for_condition",

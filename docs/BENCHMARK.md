@@ -402,30 +402,97 @@ python scripts/bench_wer_corpus.py --corpus content/wer_corpus \
     --model models/faster-whisper-base.en --json logs/wer.json
 ```
 
-Corpus: LibriSpeech dev-clean (Panayotov et al., 2015), 30 utterances with the
-published transcripts, CC BY 4.0, fetched on demand and never redistributed.
-Noise: deterministic seeded noise, not recorded noise, mixed at the target SNR;
-the measured SNR of each cell is printed next to the target. STT: faster-whisper
-base.en INT8. The language is pinned to `en` because with `language: auto` the
-transcriber upgrades base.en to the multilingual small model when it is
-installed, which would report a model that did not decode the audio.
+Corpus: LibriSpeech dev-clean (Panayotov et al., 2015), 160 utterances with
+the published transcripts, 1054.3 s of speech, 5 speakers, 648 audio chapters
+fetched on demand and never redistributed, CC BY 4.0. The comparison sweep uses
+20 utterances (301 reference words, 103.4 s, 5 speakers) because every candidate
+re-decodes the same audio twice per cell; the full 160 are the corpus the SLO
+reference uses. Noise: deterministic seeded noise, three spectra (white, pink,
+babble), not recorded noise, mixed at the target SNR; the measured SNR of each
+cell is printed next to the target. Speech and transcripts are real; only the
+noise is synthetic. STT: faster-whisper base.en INT8. The language is pinned to
+`en` because with `language: auto` the transcriber upgrades base.en to the
+multilingual small model when it is installed, which would report a model that
+did not decode the audio.
 
-| Condition | Measured SNR | Ref words | Raw WER | Denoised WER | Delta | Denoise ms | STT raw ms | STT den ms | RTF (den) |
-|---|---|---|---|---|---|---|---|---|---|
-| clean (no noise) | - | 516 | 0.031 | 0.035 | -0.004 | 0.6 | 639 | 651 | 0.125 |
-| -10 dB | -9.64 dB | 516 | 0.952 | 0.922 | +0.029 | 13.9 | 2122 | 1947 | 0.373 |
-| -5 dB | -5.00 dB | 516 | 0.717 | 0.671 | +0.047 | 12.0 | 1074 | 915 | 0.175 |
-| +0 dB | +0.00 dB | 516 | 0.362 | 0.360 | +0.002 | 12.0 | 1184 | 1200 | 0.230 |
-| +5 dB | +5.00 dB | 516 | 0.194 | 0.202 | -0.008 | 15.3 | 1766 | 1770 | 0.339 |
-| +10 dB | +10.00 dB | 516 | 0.132 | 0.124 | +0.008 | 13.3 | 2559 | 2524 | 0.484 |
-| +15 dB | +15.00 dB | 516 | 0.085 | 0.070 | +0.016 | 0.7 | 1882 | 1871 | 0.359 |
-| +20 dB | +20.00 dB | 516 | 0.054 | 0.056 | -0.002 | 0.6 | 754 | 816 | 0.156 |
+Candidates, measured on the same 20-utterance corpus, the same model, the same
+pink noise (seeded 20251203) and a bypass threshold of 15 dB estimated SNR:
 
-Measured on Linux-4.19.0-gvisor-x86_64-with-glibc2.39, 4 vCPU, spectral denoiser strength 0.8, 30 utterances / 156.49 s of real speech, model `faster-whisper-base.en` (language pinned to `en`). Process RSS: 83 MB before the model, 873 MB peak. Latency here is a contended shared VM, not a laptop.
+| Backend | AGC | clean raw -> den | +20 dB raw -> den | denoise ms (clean/+20) | RTF den | peak RSS |
+|---|---|---|---|---|---|---|
+| `none` (bypass) | - | 0.030 -> 0.030 | 0.037 -> 0.037 | 0.0 / 0.0 | 0.315 / 0.287 | 871 MB |
+| `spectral` | off | 0.030 -> 0.030 | 0.037 -> 0.037 | 0.8 / 0.5 | 0.291 / 0.242 | 865 MB |
+| `spectral` | on | 0.030 -> 0.030 | 0.037 -> 0.030 | 1.1 / 0.8 | 0.249 / 0.353 | 868 MB |
+| `rnnoise` | on | 0.030 -> 0.030 | 0.037 -> 0.030 | 1.1 / 0.7 | 0.212 / 0.188 | 890 MB |
+| `deepfilter` | on | 0.030 -> 0.030 | 0.037 -> 0.030 | 0.5 / 0.4 | 0.090 / 0.098 | 877 MB |
+| `spectral`, gate always (bypass 100 dB) | on | 0.030 -> 0.027 | 0.037 -> 0.037 | 25.2 / 16.1 | 0.434 / 0.249 | 873 MB |
+
+What the sweep says:
+
+* **Clean speech is bypassed, and bypassing it is free.** The gate is skipped
+  above the 15 dB threshold, and every candidate then leaves clean WER at 0.030
+  (identical audio, identical decode: `none` and `spectral` without AGC land on
+  exactly the same words). The earlier table's 0.031 -> 0.035 on clean was
+  measured before the bypass existed: the gate ran on clean audio. Forcing it
+  back on (last row) moves 301 words by one word either way and costs 25 ms per
+  utterance instead of 0.8 ms, so the gate buys nothing there.
+* **AGC, not the gate, is what helps at +20 dB.** With AGC off the denoised WER is
+  identical to bypass (0.037); with AGC on it drops to 0.030 for spectral,
+  RNNoise and DeepFilterNet alike. Whisper decodes the boosted level better.
+  The gate is not involved: it is bypassed in all three rows at +20 dB.
+* **The gate earns its keep in noise.** On the earlier 30-utterance sweep it
+  moved -10 dB from 0.952 to 0.922 and -5 dB from 0.717 to 0.671, which is where
+  it runs by design.
+* **DeepFilterNet is not automatically better here.** It costs 0.5 ms (versus
+  0.8 ms spectral, 1.1 ms RNNoise) and lands on the same 0.030 at +20 dB, but it
+  needs a separate virtualenv with torch (`deepfilternet==0.5.6` pulls torch and
+  pins numpy<2), so it stays opt-in behind `denoise.backend: deepfilter`.
+* **RNNoise does not beat AGC alone** on this corpus: identical WER with 1.1 ms
+  instead of 0.8 ms, and `pyrnnoise` with numpy 2 is not a project dependency.
+
+Measured on Linux-4.19.0-gvisor-x86_64-with-glibc2.39, 4 vCPU / 8 GB RAM,
+spectral denoiser strength 0.8, 20 utterances (301 words, 103.37 s) per row,
+model `faster-whisper-base.en` (language pinned to `en`). Peak RSS in the table
+is the kernel high-water mark; the end-of-run live RSS is 868-890 MB and the
+process drops references on `close()` (glibc keeps the freed pages). Latency here
+is a contended shared VM, not a laptop.
 
 WER is micro-averaged (total word errors over total reference words), so the
-longer utterances weigh more. A cell with few words is noisy; the reference-word
-column shows how much evidence backs each row.
+longer utterances weigh more. A cell with few words is noisy: 301 words means one
+word is 0.0033, so the one- and two-word differences above are not a quality
+claim, and the report says so. The bypass threshold itself was swept at 0 (never
+gate), 15 (default) and 100 (always gate); on clean and +20 dB audio gating made
+no measured difference beyond one word, so the default stays at 15 dB until a
+larger sweep says otherwise.
+
+### Urdu and mixed Urdu-English
+
+`scripts/fetch_urdu_corpus.py` fetches the manually corrected benchmark split of
+[UrduSpeech](https://huggingface.co/datasets/ASLP-lab/UrduSpeech) (CC BY 4.0): 30
+standard Urdu and 34 Urdu-English code-switched recordings, 353.9 s and 458.0 s.
+Both are real recordings with human-corrected transcripts.
+
+Decoded with the multilingual `faster-whisper-small` (the Urdu-capable model),
+pinned to `ur` for the Urdu set and auto-detect for the mixed set:
+
+| Set | Decode | Clip | Reference words | WER | Errors |
+|---|---|---|---|---|---|
+| Urdu | pipeline, `ur` | 1 | 24 | 0.208 | 5 |
+| mixed Urdu-English | pipeline, VAD + auto | 1 | 69 | 1.043 | 72 |
+| mixed Urdu-English | whole clip, `ur` | 1 | 69 | 0.449 | 31 |
+
+The mixed result is a real failure, not a skipped check. Without a pinned
+language Whisper picks Hindi for code-switched speech and emits Devanagari that
+does not match the reference at all (WER 1.043 with VAD segmentation); decoding
+the whole clip with Urdu forced cuts it to 0.449, so segmenting a code-switched
+utterance and leaving the language to auto-detect is the worst of the two. One
+clip per set is not enough evidence for a language-wide claim, and the table says
+so.
+
+A wrong zero used to hide here: `normalize()` tokenised with `[a-z0-9']+`, so an
+Urdu reference and hypothesis both became empty and `corpus_wer` returned 0.0 - a
+fake perfect score. The tokeniser is now Unicode `\w`-based, and the same clip
+measures 0.208. `tests/test_wer_corpus.py` locks that in.
 
 ### Synthetic smoke test (no accuracy claim)
 

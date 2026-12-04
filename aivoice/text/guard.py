@@ -148,7 +148,7 @@ def looks_grammatical(text: str) -> bool:
 
 
 def decide(text: str, *, min_words_for_llm: int = 3, drop_fillers: bool = True,
-           skip_if_grammatical: bool = True) -> Decision:
+           skip_if_grammatical: bool = True, force_rewrite: bool = False) -> Decision:
     t0 = time.perf_counter_ns()
     t = normalize(text)
     if not t:
@@ -162,6 +162,11 @@ def decide(text: str, *, min_words_for_llm: int = 3, drop_fillers: bool = True,
     wc = word_count(t)
     if wc == 0:
         return Decision(Action.DROP, "", "no-words", (time.perf_counter_ns() - t0) / 1e6)
+    if force_rewrite:
+        # Translation is the requested transformation, so a grammatical or
+        # short sentence still has to be translated: the fast-skip must not
+        # return it unchanged (it did, so translate mode spoke English).
+        return Decision(Action.REWRITE, t, "translate-mode", (time.perf_counter_ns() - t0) / 1e6)
     if wc < min_words_for_llm:
         return Decision(Action.SKIP_LLM, t, f"short({wc}w)", (time.perf_counter_ns() - t0) / 1e6)
     if skip_if_grammatical and looks_grammatical(t):

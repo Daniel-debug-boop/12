@@ -104,17 +104,29 @@ weights (`scripts/bench_rescue_memory.py`):
 
 | Measurement | Value |
 |---|---|
+| Machine | 4 vCPU / 8 GB RAM (the assignment's rescue-memory target) |
 | First-pass model | `faster-whisper-base.en` (4.92 s clip) |
 | Rescue model | `faster-whisper-small` |
-| First pass, warm | 946 ms |
-| Rescue, cold (load + decode) | 3527 ms |
-| Rescue, warm | 2039 ms |
-| RSS baseline | 90 MB |
-| RSS with the first model | 700 MB |
-| RSS with the rescue model | 2127 MB (+1426 MB) |
-| RSS after `close()` | 3173 MB (references dropped; the allocator kept pages) |
+| First pass, warm | 470 ms |
+| Rescue, cold (load + decode) | 1865 ms |
+| Rescue, warm | 1261 ms |
+| Current RSS baseline | 89.6 MB |
+| Current RSS with the first model | 698.8 MB |
+| Current RSS with the rescue model | 2131.1 MB (+1432.3 MB) |
+| Current RSS after `close()` | 3192.8 MB (references dropped; the allocator kept pages) |
+| Peak RSS (kernel high-water mark) | 3192.8 MB |
 
-Policy measured on both settings: `rescue_cache=false` leaves the rescue model unloaded after the pass (RSS 2254 -> 2809 MB), `rescue_cache=true` keeps it loaded (RSS 2809 -> 3173 MB). `close()` dropped both model references on every run. Measured on Linux-4.19.0-gvisor-x86_64-with-glibc2.39, 4 vCPU, INT8, 4 threads.
+**Current is not peak.** `peak_rss_mb()` read `psutil.Process().memory_info().rss`,
+which is the live value: it falls when a model is freed, so a report labelled
+"peak" could have been the lowest number of the run. It now reads the kernel's
+`ru_maxrss` high-water mark, and `current_rss_mb()` returns the live value; each
+report carries both and the printout labels them.
+
+Policy measured on both settings, three uncertain turns each: `rescue_cache=false`
+leaves the rescue model unloaded after every pass (`loaded_after_each_rescue`
+`[False, False, False]`, RSS 2241 -> 2855 MB), `rescue_cache=true` keeps it
+loaded (`[True, True, True]`, RSS 2855 -> 3193 MB). `close()` dropped both model
+references on every run. Measured on Linux-4.19.0-gvisor-x86_64-with-glibc2.39, 4 vCPU / 8 GB, INT8, 4 threads.
 
 `stt.rescue_cache` picks the policy. `true` (default) loads the rescue model on
 the first uncertain turn and keeps it for the rest of the call: no reload, but
@@ -137,6 +149,12 @@ status errors tripping the health threshold, reopen retry/backoff, exhaustion
 raising `AudioRecoveryError`, simultaneous capture and playback failure,
 repeated reopen failures followed by success, watchdog shutdown mid-recovery,
 bounded `Pipeline.stop()`, and the passthrough watchdog.
+
+`scripts/hardware_check.py` is the repeatable procedure (\[`HARDWARE_VALIDATION.md`](HARDWARE_VALIDATION.md)):
+without PortAudio or a usable device it exits `3` with `status: not_run`. On this
+container it did exactly that (`no usable audio hardware: PortAudio library not
+found`); the simulated run exercises the pacing only and records no hardware
+number. The Windows procedure stays separate until the Linux pass is complete.
 
 Not reproducible without devices, so these remain manual hardware checks:
 

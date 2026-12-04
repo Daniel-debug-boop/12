@@ -98,6 +98,33 @@ def test_process_file_rewrites_when_llm_is_enabled(tmp_path: Path) -> None:
     assert result.output_text.startswith("I have gone")
 
 
+def test_process_file_speaks_the_transcript_when_the_llm_is_down(tmp_path: Path) -> None:
+    """A missing or crashed LLM must not drop the turn."""
+    from aivoice.errors import ModelMissingError
+
+    pipe = _pipeline()
+    pipe.cfg.llm.enabled = True
+    pipe.transcriber.transcribe = lambda *a, **k: Transcript(  # type: ignore[method-assign]
+        "i has went to the market"
+    )
+
+    def fail(*a, **k):
+        raise ModelMissingError("LLM model is missing", hint="run `aivoice download`")
+
+    pipe.rewriter.rewrite = fail  # type: ignore[method-assign]
+    pipe.synthesizer.synthesize = lambda *a, **k: (  # type: ignore[method-assign]
+        np.zeros(1600, dtype=np.float32),
+        22050,
+    )
+
+    result = pipe.process_file(_speech_wav(tmp_path / "in.wav"), tmp_path / "o.wav", use_vad=False)
+
+    assert result.action == "rewrite"
+    assert result.output_text == result.corrected
+    assert "llm-unavailable" in result.reason
+    assert Path(result.output_wav).stat().st_size > 44
+
+
 def test_stop_transcribes_the_utterance_still_in_progress(tmp_path: Path) -> None:
     """The last thing the user said must survive shutdown.
 

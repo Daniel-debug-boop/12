@@ -23,6 +23,15 @@ def test_grammatical_sentence_skips_llm():
     assert d.reason == "already-grammatical"
 
 
+def test_translate_mode_never_fast_skips():
+    """A grammatical sentence still has to be translated."""
+    text = "The price is 4500 rupees and delivery is tomorrow."
+    assert decide(text).action is not Action.REWRITE
+    forced = decide(text, force_rewrite=True)
+    assert forced.action is Action.REWRITE
+    assert forced.reason == "translate-mode"
+
+
 def test_broken_grammar_calls_llm():
     for t in [
         "i has went to the market yesterday",

@@ -93,6 +93,30 @@ def test_denoiser_adaptive_strength_noisier_uses_stronger_gate():
     assert noisy_residual <= clean_residual * 1.5, (noisy_residual, clean_residual)
 
 
+def test_denoiser_bypass_threshold_controls_the_gate(monkeypatch):
+    """`bypass_snr_db` decides whether a turn is gated, and says so."""
+    from aivoice import stages
+    from aivoice.config import DenoiseConfig
+
+    monkeypatch.setattr(stages.denoise, "_estimate_snr_db", lambda x, frame=512: 20.0)
+    sr = 16000
+    t = np.arange(sr) / sr
+    x = (0.2 * np.sin(2 * np.pi * 300 * t)).astype(np.float32)
+
+    default = stages.denoise.Denoiser(DenoiseConfig(backend="spectral"))
+    default.process(x, sr)
+    assert default.last_snr_db == 20.0
+    assert default.last_gated is False  # 20 dB > default 15 dB
+
+    always = stages.denoise.Denoiser(DenoiseConfig(backend="spectral", bypass_snr_db=30.0))
+    always.process(x, sr)
+    assert always.last_gated is True
+
+    never = stages.denoise.Denoiser(DenoiseConfig(backend="spectral", bypass_snr_db=0.0))
+    never.process(x, sr)
+    assert never.last_gated is False
+
+
 def test_transcript_confidence_range():
     from aivoice.stages.stt import Transcript
 

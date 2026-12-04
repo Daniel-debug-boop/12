@@ -31,7 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
-from aivoice.audio.reliability import peak_rss_mb
+from aivoice.audio.reliability import current_rss_mb, peak_rss_mb
 from aivoice.audio.wer_corpus import (
     CorpusMissingError,
     deterministic_noise,
@@ -78,8 +78,9 @@ def _mean_ms(fn, runs: int) -> float:
 
 
 def _rss() -> float:
+    """Live RSS: unlike ``peak_rss_mb()`` it can fall after a model is freed."""
     gc.collect()
-    return round(peak_rss_mb(), 1)
+    return round(current_rss_mb(), 1)
 
 
 def run(
@@ -141,12 +142,22 @@ def run(
         )
         tr.load()
         before = _rss()
-        tr.transcribe(noise, 16_000)  # noise => low confidence => rescue pass
-        after = _rss()
+        # Three uncertain turns: noise decodes to nothing, so each one triggers
+        # the rescue pass. The policy must be stable under repetition, not just
+        # on the first rescue.
+        repeats = []
+        for _ in range(3):
+            tr.transcribe(noise, 16_000)
+            repeats.append({
+                "rescue_loaded": tr._rescue_tr is not None,
+                "rss_mb": _rss(),
+            })
         policies[f"rescue_cache={str(cache).lower()}"] = {
-            "rescue_loaded": tr._rescue_tr is not None,
+            "rescue_loaded": repeats[-1]["rescue_loaded"],
             "rss_before_mb": before,
-            "rss_after_mb": after,
+            "rss_after_mb": repeats[-1]["rss_mb"],
+            "rss_after_each_rescue": [r["rss_mb"] for r in repeats],
+            "loaded_after_each_rescue": [r["rescue_loaded"] for r in repeats],
         }
         tr.close()
 
@@ -176,6 +187,7 @@ def run(
             "rescue_growth": round(rss_rescue - rss_first, 1),
             "after_rescue_close": rss_after_rescue_close,
             "after_shutdown": rss_closed,
+            "peak": round(peak_rss_mb(), 1),
         },
         "policy": policies,
         "release": {
@@ -227,13 +239,15 @@ def main() -> None:
     print("\nmemory (RSS MB)")
     for key, value in memory.items():
         if key != "rescue_growth":
-            print(f"  {key:<26}{value:9.1f}")
+            label = "peak (high-water mark)" if key == "peak" else key
+            print(f"  {label:<26}{value:9.1f}")
     print(f"  {'rescue_growth':<26}{memory['rescue_growth']:+9.1f}")
     print("\npolicy")
     for name, data in result["policy"].items():
         print(
             f"  {name}: rescue loaded after pass = {data['rescue_loaded']}, "
-            f"RSS {data['rss_before_mb']:.0f} -> {data['rss_after_mb']:.0f} MB"
+            f"RSS {data['rss_before_mb']:.0f} -> {data['rss_after_mb']:.0f} MB, "
+            f"loaded after each of 3 rescues = {data['loaded_after_each_rescue']}"
         )
     print(
         f"\nrelease on shutdown: first model = "

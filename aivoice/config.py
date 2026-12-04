@@ -111,6 +111,10 @@ class VadConfig:
 class DenoiseConfig:
     backend: str = "spectral"  # spectral | none | rnnoise | deepfilter
     strength: float = 0.75  # 0 = off, 1 = aggressive
+    # Skip the spectral gate above this estimated SNR: on clean and high-SNR
+    # speech the subtraction costs more accuracy than the noise it removes.
+    # Set it very high (e.g. 100) to gate every turn, or low to bypass early.
+    bypass_snr_db: float = 15.0
     highpass_hz: float = 80.0
     agc: bool = True
     target_rms_db: float = -20.0

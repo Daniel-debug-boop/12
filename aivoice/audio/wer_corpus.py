@@ -33,6 +33,7 @@ CORPUS_CITATION = (
 )
 # SNR levels (dB) the assignment fixes; negative = noise louder than speech.
 SNR_LEVELS: tuple[float, ...] = (-10.0, -5.0, 0.0, 5.0, 10.0, 15.0, 20.0)
+NOISE_KINDS: tuple[str, ...] = ("pink", "white", "babble")
 SAMPLE_RATE = 16_000
 
 
@@ -140,23 +141,47 @@ def read_utterance(root: str | Path, utt: Utterance, *, sample_rate: int = SAMPL
 
 
 def deterministic_noise(
-    n: int, *, sample_rate: int = SAMPLE_RATE, seed: int = 20251203
+    n: int,
+    *,
+    sample_rate: int = SAMPLE_RATE,
+    seed: int = 20251203,
+    kind: str = "pink",
 ) -> np.ndarray:
     """Seeded, unit-RMS noise so a run can be repeated byte for byte.
 
-    Two decorrelated white channels are averaged into a "pink-ish" spectrum: white
-    noise alone is the easiest case for spectral subtraction, so this avoids
-    over-crediting the denoiser on a bench that never sees real noise.
+    Three synthetic spectra, because a denoiser that only meets white noise is
+    not representative: ``white`` is flat and the easiest case, ``pink`` falls
+    at -3 dB/octave (fans, road noise) and ``babble`` is several modulated
+    bands summed, the closest cheap approximation of competing voices. All three
+    are seeded and documented as synthetic; the speech and transcripts stay
+    real, so the WER is still a real WER.
     """
     rng = np.random.default_rng(seed)
-    white = rng.normal(0.0, 1.0, int(n)).astype(np.float64)
-    # A one-pole low-pass mixes in correlated low-frequency content.
-    low = np.empty_like(white)
-    acc = 0.0
-    for i, sample in enumerate(white):
-        acc = 0.98 * acc + 0.02 * sample
-        low[i] = acc
-    mixed = 0.7 * white + 3.0 * low
+    count = int(n)
+    white = rng.normal(0.0, 1.0, count).astype(np.float64)
+    if kind == "white":
+        mixed = white
+    elif kind == "pink":
+        # A one-pole low-pass mixes in correlated low-frequency content.
+        low = np.empty_like(white)
+        acc = 0.0
+        for i, sample in enumerate(white):
+            acc = 0.98 * acc + 0.02 * sample
+            low[i] = acc
+        mixed = 0.7 * white + 3.0 * low
+    elif kind == "babble":
+        # Six decorrelated narrow bands, each modulated at a different rate, so
+        # the result has the syllabic envelope of speech-shaped noise.
+        voiced = np.zeros_like(white)
+        for k in range(6):
+            band = rng.normal(0.0, 1.0, count)
+            rate = 2.0 + 1.5 * k
+            t = np.arange(count) / float(sample_rate)
+            envelope = 0.55 + 0.45 * np.abs(np.sin(math.pi * rate * t + k))
+            voiced += band * envelope
+        mixed = voiced
+    else:
+        raise ValueError(f"unknown noise kind {kind!r}; use one of {NOISE_KINDS}")
     rms = math.sqrt(float(np.mean(mixed * mixed)) + 1e-12)
     return (mixed / rms).astype(np.float32)
 
@@ -226,6 +251,7 @@ __all__ = [
     "CORPUS_CITATION",
     "CORPUS_LICENCE",
     "CORPUS_URL",
+    "NOISE_KINDS",
     "SAMPLE_RATE",
     "SNR_LEVELS",
     "CorpusManifest",

@@ -35,8 +35,9 @@ from pathlib import Path
 
 import numpy as np
 
-from aivoice.audio.reliability import mix_snr, peak_rss_mb
+from aivoice.audio.reliability import current_rss_mb, mix_snr, peak_rss_mb
 from aivoice.audio.wer_corpus import (
+    NOISE_KINDS,
     SAMPLE_RATE,
     SNR_LEVELS,
     corpus_wer,
@@ -74,6 +75,8 @@ class SnrRow:
     raw_errors: int
     denoised_errors: int
     denoise_ms: float
+    processed_utterances: int
+    mean_gate_snr_db: float | None
     stt_raw_ms: float
     stt_denoised_ms: float
     audio_s: float
@@ -138,33 +141,57 @@ def run(
     language: str | None = "en",
     snr_levels: tuple[float, ...] = SNR_LEVELS,
     limit: int | None = None,
+    max_per_speaker: int | None = None,
     denoise_backend: str = "spectral",
     denoise_strength: float = 0.8,
+    bypass_snr_db: float | None = None,
+    noise_kind: str = "pink",
+    agc: bool | None = None,
     seed: int = 20251203,
 ) -> dict:
     manifest = load_corpus(corpus_dir)
     utterances = list(manifest.utterances)
+    if max_per_speaker is not None:
+        # A short sweep must still span speakers, not repeat one of them.
+        kept: list = []
+        seen: dict[str, int] = {}
+        for utt in utterances:
+            count = seen.get(utt.speaker, 0)
+            if count < max_per_speaker:
+                kept.append(utt)
+                seen[utt.speaker] = count + 1
+        utterances = kept
     if limit is not None:
         utterances = utterances[:limit]
 
-    rss_before = peak_rss_mb()
+    rss_before = current_rss_mb()
     model_path = _resolve_model(model)
     tr = _load_transcriber(model_path, language)
     resolved = tr._resolve_model()
-    rss_loaded = peak_rss_mb()
+    rss_loaded = current_rss_mb()
     log.info("model %s loaded (RSS %.0f -> %.0f MB)", model_path, rss_before, rss_loaded)
 
-    denoiser = Denoiser(
-        DenoiseConfig(backend=denoise_backend, strength=denoise_strength)
-    )
+    denoise_cfg = DenoiseConfig(backend=denoise_backend, strength=denoise_strength)
+    if bypass_snr_db is not None:
+        denoise_cfg.bypass_snr_db = float(bypass_snr_db)
+    if agc is not None:
+        denoise_cfg.agc = bool(agc)
+    denoiser = Denoiser(denoise_cfg)
     denoiser.warmup()
+    effective_backend = denoiser.backend
 
     loaded = []
     for index, utt in enumerate(utterances):
         audio, sr = read_utterance(corpus_dir, utt)
         if sr != SAMPLE_RATE:
             raise SystemExit(f"{utt.id}: {sr} Hz corpus audio, expected {SAMPLE_RATE}")
-        loaded.append((utt, audio, deterministic_noise(audio.size, seed=seed + index)))
+        loaded.append(
+            (
+                utt,
+                audio,
+                deterministic_noise(audio.size, seed=seed + index, kind=noise_kind),
+            )
+        )
     audio_s = sum(a.size for _u, a, _n in loaded) / SAMPLE_RATE
 
     rows: list[SnrRow] = []
@@ -175,6 +202,8 @@ def run(
         scores: list[UtteranceScore] = []
         denoise_ms = stt_raw_ms = stt_den_ms = 0.0
         actual_snrs: list[float] = []
+        gated = 0
+        gate_snrs: list[float] = []
         for utt, clean, noise in loaded:
             mixed = clean if snr is None else mix_snr(clean, noise, snr)
             if snr is not None:
@@ -182,6 +211,11 @@ def run(
             t0 = time.perf_counter()
             denoised = denoiser.process(mixed, SAMPLE_RATE)
             denoise_ms += (time.perf_counter() - t0) * 1000.0
+            # For the spectral gate `last_gated` says whether the gate ran;
+            # RNNoise and DeepFilterNet always process, so they count too.
+            if denoiser.last_gated or denoise_backend != "spectral":
+                gated += 1
+                gate_snrs.append(float(denoiser.last_snr_db))
 
             t0 = time.perf_counter()
             raw_text = _transcribe(tr, mixed)
@@ -220,6 +254,10 @@ def run(
             raw_errors=sum(s["errors"] for s in raw_scores),
             denoised_errors=sum(s["errors"] for s in den_scores),
             denoise_ms=round(denoise_ms / n, 1),
+            processed_utterances=gated,
+            mean_gate_snr_db=(
+                round(float(np.mean(gate_snrs)), 1) if gate_snrs else None
+            ),
             stt_raw_ms=round(stt_raw_ms / n, 1),
             stt_denoised_ms=round(stt_den_ms / n, 1),
             audio_s=round(sum(a.size for _u, a, _n in loaded) / SAMPLE_RATE, 2),
@@ -233,9 +271,10 @@ def run(
             label, row.raw_wer, row.denoised_wer, row.actual_snr_db,
         )
 
+    rss_after_run = current_rss_mb()
     rss_peak = peak_rss_mb()
     tr.close()
-    rss_after_close = peak_rss_mb()
+    rss_after_close = current_rss_mb()
     return {
         "benchmark": "raw-vs-denoised WER on real speech",
         "model": model_path,
@@ -248,20 +287,30 @@ def run(
             "citation": manifest.citation,
             "utterances": len(loaded),
             "speech_seconds": round(audio_s, 2),
-            "noise": "synthetic seeded noise (deterministic)",
+            "noise": f"synthetic seeded {noise_kind} noise (deterministic)",
+            "noise_kind": noise_kind,
             "seed": seed,
         },
-        "denoiser": {"backend": denoise_backend, "strength": denoise_strength},
+        "denoiser": {
+            "backend": denoise_backend,
+            "backend_used": effective_backend,
+            "strength": denoise_strength,
+            "bypass_snr_db": float(denoise_cfg.bypass_snr_db),
+            "agc": bool(denoise_cfg.agc),
+        },
         "environment": {
             "platform": platform.platform(),
             "python": platform.python_version(),
             "cpu_count": os.cpu_count(),
         },
         "memory_mb": {
-            "before_model_load": round(rss_before, 1),
-            "after_model_load": round(rss_loaded, 1),
+            # `current` can fall after a model is closed; `peak` is the kernel's
+            # high-water mark and is the ceiling these numbers should be read as.
+            "current_before_model_load": round(rss_before, 1),
+            "current_after_model_load": round(rss_loaded, 1),
+            "current_after_run": round(rss_after_run, 1),
+            "current_after_close": round(rss_after_close, 1),
             "peak": round(rss_peak, 1),
-            "after_close": round(rss_after_close, 1),
         },
         "rows": [row.as_dict() for row in rows],
         "measured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -270,16 +319,16 @@ def run(
 
 def _print_table(result: dict) -> None:
     print(
-        "\nSNR      actual  utts  words  raw WER  den WER  delta   "
-        "denoise(ms)  stt_raw(ms)  stt_den(ms)  RTF_den  RSS(MB)"
+        "\nSNR      actual  utts  applied  words  raw WER  den WER  gain    "
+        "denoise(ms)  stt_raw(ms)  stt_den(ms)  RTF_den  peak RSS(MB)"
     )
     peak = result["memory_mb"]["peak"]
     for row in result["rows"]:
         actual = "-" if row["actual_snr_db"] is None else f"{row['actual_snr_db']:+.1f}"
         print(
             f"{row['label']:<7}  {actual:>6}  {row['utterances']:4d}  "
-            f"{row['reference_words']:5d}  {row['raw_wer']:7.3f}  "
-            f"{row['denoised_wer']:7.3f}  "
+            f"{row['processed_utterances']:5d}  {row['reference_words']:5d}  "
+            f"{row['raw_wer']:7.3f}  {row['denoised_wer']:7.3f}  "
             f"{row['raw_wer'] - row['denoised_wer']:+6.3f}  "
             f"{row['denoise_ms']:11.1f}  {row['stt_raw_ms']:11.1f}  "
             f"{row['stt_denoised_ms']:10.1f}  {row['rtf_denoised']:7.3f}  {peak:7.1f}"
@@ -302,6 +351,37 @@ def main() -> None:
     parser.add_argument("--snr", type=float, nargs="*", default=list(SNR_LEVELS),
                         help="SNR levels in dB (default: -10 -5 0 5 10 15 20)")
     parser.add_argument("--limit", type=int, default=None, help="use only N utterances")
+    parser.add_argument(
+        "--max-per-speaker",
+        type=int,
+        default=None,
+        help="keep at most N utterances per speaker, so a short sweep spans speakers",
+    )
+    parser.add_argument(
+        "--denoiser",
+        choices=["none", "spectral", "rnnoise", "deepfilter"],
+        default="spectral",
+        help="denoiser under test (none = bypass; default: spectral)",
+    )
+    parser.add_argument("--strength", type=float, default=0.8, help="gate strength")
+    parser.add_argument(
+        "--noise",
+        choices=list(NOISE_KINDS),
+        default="pink",
+        help="synthetic noise spectrum mixed into the real speech",
+    )
+    parser.add_argument(
+        "--bypass-above",
+        type=float,
+        default=None,
+        help="skip the gate above this estimated SNR in dB (default: config value 15)",
+    )
+    parser.add_argument(
+        "--agc",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="automatic gain control (default: config value true); --no-agc isolates the gate",
+    )
     parser.add_argument("--language", default="en",
                         help="pin the decode language (default: en)")
     parser.add_argument("--json", default=None, help="write the full report here")
@@ -313,6 +393,12 @@ def main() -> None:
         language=args.language or None,
         snr_levels=tuple(args.snr),
         limit=args.limit,
+        max_per_speaker=args.max_per_speaker,
+        denoise_backend=args.denoiser,
+        denoise_strength=args.strength,
+        bypass_snr_db=args.bypass_above,
+        noise_kind=args.noise,
+        agc=args.agc,
     )
     _print_table(result)
     if args.json:

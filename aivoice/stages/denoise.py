@@ -149,6 +149,9 @@ class Denoiser:
     def __init__(self, cfg: DenoiseConfig) -> None:
         self.cfg = cfg
         self.backend = cfg.backend
+        # Last decision, for benchmarks: estimated SNR and whether the gate ran.
+        self.last_snr_db = 0.0
+        self.last_gated = False
         if self.backend == "rnnoise":
             try:
                 import pyrnnoise  # noqa: F401
@@ -161,6 +164,7 @@ class Denoiser:
 
     def process(self, audio: np.ndarray, sample_rate: int = 16000) -> np.ndarray:
         x = np.asarray(audio, dtype=np.float32).reshape(-1)
+        self.last_gated = False
         if x.size == 0 or self.backend == "none":
             return x
         if self.backend == "deepfilter":
@@ -177,9 +181,14 @@ class Denoiser:
                 self.backend = "spectral"
 
         snr = _estimate_snr_db(x)
-        # Only gate when there is audible noise. Above ~15 dB the gate hurts:
-        # whisper recovers clean speech better than a subtraction stage can.
-        if snr < 15.0:
+        self.last_snr_db = snr
+        # Only gate when there is audible noise. Above the configured
+        # threshold the gate hurts: whisper recovers clean speech better than
+        # a subtraction stage can. `last_gated` records the decision so a
+        # benchmark can attribute a WER delta to the gate or to the bypass.
+        if snr < float(self.cfg.bypass_snr_db):
+            self.last_gated = True
+
             x = dc_block_highpass(x, sample_rate, self.cfg.highpass_hz)
             # Noise-adaptive strength: the worse the SNR, the stronger the gate.
             # At -5 dB or worse we use near-max strength; at 10-15 dB we use the

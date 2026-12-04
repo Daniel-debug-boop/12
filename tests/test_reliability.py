@@ -73,6 +73,12 @@ def test_peak_rss_mb_nonnegative():
     assert reliability.peak_rss_mb() >= 0.0
 
 
+def test_peak_rss_is_at_least_current_rss():
+    """`peak` is the high-water mark; it can never sit below the live value."""
+    assert reliability.current_rss_mb() >= 0.0
+    assert reliability.peak_rss_mb() >= reliability.current_rss_mb() - 0.1
+
+
 def test_run_result_as_dict():
     r = reliability.RunResult(condition="quiet", distance="near", snr_db=None)
     d = r.as_dict()

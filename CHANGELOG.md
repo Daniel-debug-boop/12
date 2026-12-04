@@ -6,6 +6,25 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The ten-stage pipeline has fourteen measured end-to-end checks.**
+  `scripts/pipeline_checks.py` drives VAD, denoise, STT, glossary, fast-skip,
+  LLM, validation, chunking and TTS on real speech and reports `PASS`/`FAIL`/`SKIP`
+  per scenario, with WER and latency; twelve of the fourteen run here. The
+  procedure and the measured table are in `docs/PIPELINE_CHECKS.md`.
+- **Real Urdu and Urdu-English benchmark audio.** `scripts/fetch_urdu_corpus.py`
+  fetches the manually corrected UrduSpeech benchmark split (CC BY 4.0): 30 Urdu
+  and 34 code-switched recordings. Urdu WER 0.208 on the first real clip; the
+  mixed clip measures 1.043 with VAD + auto-detect and 0.449 whole-clip with
+  `ur` forced, which is a measured failure of code-switch decoding, not a skip.
+- **Denoise comparisons for four backends.** `scripts/bench_wer_corpus.py` now
+  selects `none`/`spectral`/`rnnoise`/`deepfilter`, the synthetic noise kind
+  (white/pink/babble), the bypass threshold and AGC, and reports per-cell
+  applied counts plus current and peak RSS. `docs/BENCHMARK.md` has the measured
+  table (page 20 utterances / 301 words). `scripts/hardware_check.py` and
+  `docs/HARDWARE_VALIDATION.md` prepare the microphone/virtual-mic procedure.
+
 ### Fixed
 
 - **`--only` no longer bypasses the hardware tier.** `download_all()` applied
@@ -27,6 +46,22 @@ All notable changes are recorded here. The format follows
   only on the weight files, so a workspace with the weights and no
   `llama-cpp-python`/`piper-tts` failed the default suite instead of skipping;
   the skip condition now also checks the engines the configured stages import.
+- **`peak_rss_mb()` was not a peak.** It returned the live RSS, which falls when
+  a model is freed, so every "peak" could be the lowest reading of the run. It
+  now reads `ru_maxrss`; `current_rss_mb()` is the live value, and the reports
+  carry both.
+- **Urdu WER was a fake 0.0.** `normalize()` tokenised with `[a-z0-9']+`, so an
+  Urdu reference and hypothesis both became empty and `corpus_wer()` returned
+  0.0. The tokeniser is Unicode-based now and the same clip measures 0.208.
+- **Translate mode spoke the English sentence.** The fast-skip guard saw a
+  grammatical sentence and returned it unchanged, so `--mode translate` never
+  called the LLM. Translate now forces a rewrite, the target language is an
+  explicit choice (the prompt default is English), and scenario 8 fails if the
+  output equals the transcript.
+- **An LLM failure dropped the turn.** A missing or crashed LLM raised out of
+  `process_file` and the live worker. Both now log it, count `llm_failed` and
+  speak the corrected transcript, so an unavailable model leaves the words but
+  not the silence.
 
 ### Changed
 
