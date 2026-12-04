@@ -132,6 +132,11 @@ class Pipeline:
         self._ptt_socket: PttSocket | None = None
         self._ptt_stdin: StdinToggle | None = None
         self._ptt_key: KeyListener | None = None
+        # Instant bypass: while held, capture blocks go straight to the player.
+        self._bypass = threading.Event()
+        self._bypass_frames = 0
+        self._bypass_socket: PttSocket | None = None
+        self._bypass_key: KeyListener | None = None
         self._profiler: ProfileWatcher | None = None
 
     # ------------------------------------------------------------------ #
@@ -214,6 +219,7 @@ class Pipeline:
             th.start()
             self._threads.append(th)
         self._start_ptt_sources()
+        self._start_bypass_sources()
         if self.cfg.runtime.auto_profile:
             self._profiler = ProfileWatcher(
                 self.cfg,
@@ -239,7 +245,15 @@ class Pipeline:
         if getattr(self, "_stopped", False):
             return
         self._stopped = True
-        for src in (self._ptt_socket, self._ptt_stdin, self._ptt_key):
+        if self._bypass.is_set():
+            self.disable_bypass()
+        for src in (
+            self._ptt_socket,
+            self._ptt_stdin,
+            self._ptt_key,
+            self._bypass_socket,
+            self._bypass_key,
+        ):
             if src is not None:
                 try:
                     src.close()
@@ -280,6 +294,32 @@ class Pipeline:
             return
         for seg in self._segmenter.release():
             self._enqueue_utterance(seg)
+
+    def _start_bypass_sources(self) -> None:
+        """Arm the instant-bypass hotkey and/or socket (raw mic pass-through)."""
+        cfg = self.cfg.runtime
+        if cfg.bypass_socket:
+            try:
+                self._bypass_socket = PttSocket(
+                    cfg.bypass_socket,
+                    self.enable_bypass,
+                    self.disable_bypass,
+                    label="bypass",
+                ).start()
+            except OSError as exc:
+                log.warning("instant bypass socket unavailable: %s", exc)
+        if cfg.bypass_key:
+            try:
+                self._bypass_key = KeyListener(
+                    cfg.bypass_key, self.enable_bypass, self.disable_bypass
+                ).start()
+            except (RuntimeError, ValueError) as exc:
+                log.warning("instant bypass key unavailable: %s", exc)
+        if not cfg.bypass_socket and not cfg.bypass_key:
+            log.info(
+                "instant bypass: arm it with --bypass-key or --bypass-socket "
+                "(hold = raw microphone, release = AI)"
+            )
 
     def _start_ptt_sources(self) -> None:
         if not self.cfg.runtime.ptt:
@@ -412,6 +452,14 @@ class Pipeline:
         self._frame_fill = need
 
     def _on_frame(self, frame: np.ndarray) -> None:
+        if self._bypass.is_set():
+            # Instant bypass: the raw microphone goes to the output right away.
+            # A failed AI must not mean silence, and this path must not touch
+            # the VAD/STT queues, so the release never transcribes old audio.
+            self._bypass_frames += 1
+            if self.player is not None:
+                self.player.play(np.asarray(frame, dtype=np.float32), self.cfg.audio.capture_rate)
+            return
         try:
             self._frame_q.put_nowait(frame)
         except queue.Full:
@@ -430,20 +478,72 @@ class Pipeline:
         self.cue.listening()
         if not self.cfg.runtime.barge_in:
             return
+        log.info("barge-in: flushing playback")
+        self._flush_playback("barge_in")
+
+    def _flush_playback(self, reason: str) -> None:
+        """Silence the current reply now without closing the output device.
+
+        Queued LLM/TTS work belongs to the old generation; discard it so the
+        stale sentence is never spoken after the interrupt or the bypass.
+        """
         with self._gen_lock:
             self._gen += 1
-            gen = self._gen
-        self.metrics.counter("barge_in")
-        if self.player is not None and self.player.playing:
-            log.info("barge-in (generation %d): flushing playback", gen)
-            self.metrics.counter("playback_flushed")
-            self.player.stop()
-        # Everything queued belongs to an older generation: discard it.
+        self.metrics.counter(reason)
+        player = self.player
+        if player is not None:
+            flushed = getattr(player, "flush", None)
+            if callable(flushed) and player.playing:
+                self.metrics.counter("playback_flushed")
+                flushed()
+        for q in (self._tts_q, self._llm_q):
+            while True:
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    break
+
+    # ------------------------------------------------------------------ #
+    # Instant bypass
+    # ------------------------------------------------------------------ #
+    @property
+    def bypass_active(self) -> bool:
+        return self._bypass.is_set()
+
+    def enable_bypass(self) -> None:
+        """Send the raw microphone to the output while the AI is unavailable."""
+        if self._bypass.is_set():
+            return
+        self._bypass.set()
+        self._bypass_frames = 0
+        log.warning("instant bypass: raw microphone -> output")
+        self._flush_playback("bypass_engaged")
+        self._drop_pending_capture()
+
+    def disable_bypass(self) -> None:
+        """Resume AI processing; audio captured while bypassed is not queued."""
+        if not self._bypass.is_set():
+            return
+        self._bypass.clear()
+        self.metrics.counter("bypass_released")
+        self.metrics.record("bypass_frames", self._bypass_frames)
+        log.info("instant bypass released after %d frames: AI resumed", self._bypass_frames)
+        self._drop_pending_capture()
+
+    def _drop_pending_capture(self) -> None:
+        """Discard capture blocks and partial speech the bypass produced."""
+        self._frame_fill = 0
         while True:
             try:
-                self._tts_q.get_nowait()
+                self._frame_q.get_nowait()
             except queue.Empty:
                 break
+        reset = getattr(self._segmenter, "reset", None)
+        if callable(reset):
+            try:
+                reset()
+            except Exception:
+                log.debug("segmenter reset failed", exc_info=True)
 
     def _vad_worker(self) -> None:
         assert self._segmenter is not None

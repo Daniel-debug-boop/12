@@ -138,7 +138,10 @@ class PttSocket:
         path: str | Path,
         on_down: Callable[[], None],
         on_up: Callable[[], None],
+        *,
+        label: str = "PTT",
     ) -> None:
+        self.label = label
         self.path = Path(path)
         self.on_down = on_down
         self.on_up = on_up
@@ -156,9 +159,11 @@ class PttSocket:
         os.chmod(self.path, 0o600)
         self._sock.listen(4)
         self._sock.settimeout(0.2)
-        self._thread = threading.Thread(target=self._serve, name="aivoice-ptt-socket", daemon=True)
+        self._thread = threading.Thread(
+            target=self._serve, name="aivoice-ptt-socket", daemon=True
+        )
         self._thread.start()
-        log.info("PTT socket listening on %s", self.path)
+        log.info("%s socket listening on %s", self.label, self.path)
         return self
 
     def _serve(self) -> None:
@@ -190,7 +195,7 @@ class PttSocket:
         elif cmd == "toggle":
             self._dispatch("up" if self._down else "down")
         elif cmd:
-            log.debug("unknown PTT command %r", cmd)
+            log.debug("unknown %s command %r", self.label, cmd)
 
     def close(self) -> None:
         self._stop.set()

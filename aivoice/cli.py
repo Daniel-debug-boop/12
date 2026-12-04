@@ -73,6 +73,16 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--ptt-stdin", action="store_true", help="Enter starts, Enter stops")
     r.add_argument("--ptt-key", default=None, help="global key, e.g. space or f2 (needs pynput)")
     r.add_argument("--ptt-socket", default=None, help="Unix socket accepting down/up/toggle")
+    r.add_argument(
+        "--bypass-key",
+        default=None,
+        help="hold this global key to pass the raw mic through (needs pynput)",
+    )
+    r.add_argument(
+        "--bypass-socket",
+        default=None,
+        help="Unix socket accepting down/up for the instant bypass",
+    )
     r.add_argument("--auto-profile", action="store_true", help="switch profile from the active window")
     r.add_argument("--profile", default=None, help="force a latency profile")
     r.add_argument("--no-cue", action="store_true", help="disable the status line/toast")
@@ -356,6 +366,10 @@ def cmd_run(args) -> int:
     if args.ptt_socket:
         cfg.runtime.ptt = True
         cfg.runtime.ptt_socket = args.ptt_socket
+    if args.bypass_key:
+        cfg.runtime.bypass_key = args.bypass_key
+    if args.bypass_socket:
+        cfg.runtime.bypass_socket = args.bypass_socket
     if args.auto_profile:
         cfg.runtime.auto_profile = True
     if args.profile:

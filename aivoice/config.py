@@ -322,6 +322,11 @@ class RuntimeConfig:
     ptt_key: str = ""  # e.g. "space" (requires optional `pynput`)
     ptt_stdin: bool = False  # press Enter to start, Enter again to stop
     ptt_socket: str | None = None  # e.g. /tmp/aivoice-ptt.sock (down/up/toggle)
+    # Instant bypass: hold this key (optional `pynput`) or drive the socket with
+    # down/up to send the raw microphone straight to the output while the AI
+    # is unavailable. The AI reply is flushed, not replayed late.
+    bypass_key: str = ""
+    bypass_socket: str | None = None
     # Processing feedback (terminal status line and/or desktop notification).
     status_cue: str = "terminal"  # terminal | notify | both | none
     notify: bool = False

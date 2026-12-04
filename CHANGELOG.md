@@ -8,6 +8,15 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Instant bypass: a hotkey sends the raw microphone to the output.**
+  `--bypass-key` (hold; needs optional `pynput`) or `--bypass-socket`
+  (`down`/`up`/`toggle`) flush the stale reply through `AudioPlayer.flush()`
+  — no device reopen — and route every captured block straight to the player.
+  Bypassed audio never enters the VAD/STT queues, the pending capture is
+  dropped and the segmenter reset on release, so minutes of raw microphone
+  cannot be transcribed late. Barge-in now uses the same flush instead of
+  `stop()`, which closed the output device and left the watchdog to reopen it.
+  `tests/test_instant_bypass.py` covers routing, the flush, the socket and stop.
 - **The ten-stage pipeline has fourteen measured end-to-end checks.**
   `scripts/pipeline_checks.py` drives VAD, denoise, STT, glossary, fast-skip,
   LLM, validation, chunking and TTS on real speech and reports `PASS`/`FAIL`/`SKIP`

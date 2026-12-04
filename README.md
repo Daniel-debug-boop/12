@@ -86,6 +86,13 @@ the rewrite is rejected and the corrected transcript is spoken instead — a pri
 or name **never silently disappears**. Every stage is bounded by a timeout and
 accepts a barge-in signal that aborts within one token.
 
+**When the AI fails, get out of the way.** Hold a hotkey (or send `down` to the
+bypass socket) and the raw microphone goes straight to the output: the stale reply
+is flushed without closing the device, captured audio never enters the STT queues,
+and releasing the key resumes the AI. Counters: `bypass_engaged`,
+`bypass_released`, `bypass_frames`. See
+[`docs/AUDIO_RELIABILITY.md`](docs/AUDIO_RELIABILITY.md#instant-bypass-raw-microphone).
+
 | Stage | Default | p50 | p95 |
 |---|---|---|---|
 | Denoise | spectral gate (numpy 2.x) | 1 ms | 2 ms |
@@ -273,6 +280,8 @@ aivoice run --profile fast_call        # live pipeline, no LLM build
 aivoice run --profile accurate_rewrite # requires llama-cpp-python
 aivoice run --ptt                      # push-to-talk (Enter/Enter or socket)
 aivoice run --ptt --ptt-socket /tmp/ptt.sock
+aivoice run --bypass-key f9             # hold f9: raw mic -> output
+aivoice run --bypass-socket /tmp/bypass.sock
 aivoice inbound                        # translate the OTHER person into headphones
 aivoice once in.wav -o out.wav
 aivoice say "hello"                    # speak into the virtual mic
@@ -391,6 +400,8 @@ proposes variants + new terms. Nothing is edited automatically; review, then add
 ```bash
 aivoice run --ptt --ptt-stdin
 aivoice run --ptt --ptt-socket /tmp/ptt.sock
+aivoice run --bypass-key f9             # hold f9: raw mic -> output
+aivoice run --bypass-socket /tmp/bypass.sock
 aivoice run --ptt --ptt-key space
 ```
 

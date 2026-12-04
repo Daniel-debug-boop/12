@@ -166,6 +166,49 @@ Not reproducible without devices, so these remain manual hardware checks:
 * real dropouts while the capture callback is late under load (the release
   `overrun`/`input overflow` status codes).
 
+## Acceptance checks C1-C10
+
+Each check is either verified on this machine (tests or a measured run), or it
+needs hardware this container does not have. "Simulated" means the real threads
+and queues ran from the simulated microphone; it is not a sound-card test.
+
+| Check | Status | Where it is verified |
+|---|---|---|
+| C1 Device selection | resolved and tested; physical choice untested | `tests/test_audio.py` (`resolve_input`/`resolve_output`), `scripts/hardware_check.py` records the chosen names |
+| C2 Audio continuity | verified in simulation; real dropouts untested | `scripts/ci_sim_call.sh` (frame cadence, zero lost frames), `tests/test_audio_recovery.py` |
+| C3 First-word protection | verified in simulation | pre-roll ring in `PttSegmenter` and `vad.pre_roll_ms`; `tests/test_ptt.py`, `tests/test_vad.py` |
+| C4 Barge-in | verified (unit + simulated live) | `_on_speech_start` -> `_flush_playback` (drops the queued reply and flushes the player, keeping the stream open), generation bump; `tests/test_instant_bypass.py` (flush), `tests/test_pipeline.py` |
+| C5 Queue management | verified (bounded queues, drop counters) | `_frame_q` 512 blocks, `_stt_q` 8, `_llm_q` 16, `_tts_q` 32, `frames_dropped`/`utterances_dropped` counters; `tests/test_pipeline.py` |
+| C6 Device reconnect | mocked tests pass; real unplug untested | `tests/test_audio_recovery.py` (status errors, backoff, exhaustion), `scripts/hardware_check.py` records close/open cycle |
+| C7 Watchdog | verified (unit + simulated live) | `_health_worker` in capture and passthrough modes; `tests/test_audio_recovery.py` |
+| C8 Fallback | verified | instant bypass (below), STT rescue model, LLM failure -> transcript, `frames_dropped` instead of silent loss |
+| C9 Shutdown | verified (measured releases) | `scripts/bench_rescue_memory.py`: both model references dropped on `close()`; `tests/test_pipeline.py` (bounded `stop()`) |
+| C10 Repeated sessions | verified here | pipeline scenario 14 (two calls, one process), `tests/test_instant_bypass.py` (stop after bypass), stress harness runs |
+
+## Instant bypass (raw microphone)
+
+When the AI fails, the fastest useful fallback is to stop being in the way. A
+hotkey or socket path routes the capture blocks straight to the output, after
+silencing the stale reply, until released:
+
+```bash
+aioice run --bypass-key f9                     # hold f9: raw mic -> output
+aioice run --bypass-socket /tmp/aivoice-bypass.sock
+python -c "from aivoice.ptt import send_command; send_command(\
+'/tmp/aivoice-bypass.sock', 'toggle')"
+```
+
+While bypassed, frames go to the player and never enter the VAD/STT queues, so
+releasing it cannot transcribe minutes of raw audio; the pending capture is
+dropped and the segmenter reset. The AI reply is flushed through
+`AudioPlayer.flush()`, which drops queued audio but keeps the output stream open
+(barge-in uses the same path), so neither an interrupt nor a bypass needs a
+device reopen. Counters: `bypass_engaged`, `bypass_released`, `bypass_frames`.
+
+The hotkey needs the optional `pynput` package; without it (or on Wayland) the
+socket path is the supported one, and the log says the key is unavailable
+instead of silently not arming it.
+
 ## Watchdog in passthrough mode
 
 Passthrough used to start no health worker, so losing the device mid-call was

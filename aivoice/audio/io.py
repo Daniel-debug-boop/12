@@ -564,6 +564,18 @@ class AudioPlayer:
         with self._lock:
             return max(0, len(self._buf) - self._pos) / float(self._rate or 1)
 
+    def flush(self) -> None:
+        """Drop audio queued but not yet played, keeping the stream open.
+
+        ``stop()`` closes the device, which then only the watchdog can reopen.
+        A barge-in or an instant bypass must silence the stale reply *now*
+        without adding a reopen, so it flushes the queue instead.
+        """
+        with self._lock:
+            self._buf = np.zeros(0, dtype=np.float32)
+            self._pos = 0
+            self._generation += 1
+
     @property
     def playing(self) -> bool:
         return self.pending_seconds() > 0.005
