@@ -8,6 +8,17 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Your own cloud relay.** `aivoice cloud-serve` runs denoise/STT/LLM/TTS on
+  the machine you choose (Azure, Google Compute Engine/Cloud Run, any box) and
+  `aivoice run --cloud` / `aivoice once --cloud` forward each turn and play the
+  reply, so a Shadow PC or phone needs no models. One shared bearer token
+  (constant-time), refused on a non-loopback bind without it; HTTPS belongs to
+  a reverse proxy; 8 MB / 60 s PCM16 caps and no streaming. Verified over
+  loopback with the real models: three clips at 4.45/2.28/3.28 s wall and
+  3930/1937/2738 ms cloud, reply WAVs 5.24/3.40/3.28 s at 22.05 kHz, and a
+  clean 401 without the token. `tests/test_cloud.py` covers the contract;
+  an Azure/Google deployment, TLS proxy, phone app and live cloud audio are
+  not verified. See `docs/CLOUD.md`.
 - **Adaptive quality governor.** Baselines were collected first: idle first audio
   p50 1326 / p95 1534 ms, +10.7 ms/turn drift; with three busy threads
   5872 / 9017 ms and **+405 ms/turn**. Only then does the governor promote,
@@ -17,8 +28,14 @@ All notable changes are recorded here. The format follows
   restores. In the overloaded run the governed drift is −282 ms/turn: growth
   stops, though p50 does not improve. `scripts/bench_pipeline_latency.py`
   measures first audio, p50/p95/max, RAM, CPU, cold-vs-warm, drift and the
-  CPU-only path. `docs/MEASUREMENTS.md` holds every number and the fresh-prefix
-  installation checks (`install.sh --simulate`, SHA-256 `download --verify`,
+  CPU-only path. The governor and the benchmark no longer need psutil: CPU comes
+  from `os.times()` and RSS from `/proc/self/status` (standard library), with the
+  same one-core convention. Three governed overload reruns: p50 6100/6092/6349 ms
+  (mean 6180), p95 6818/7456/7072 ms, drift −201/−336/−192 ms/turn, level 2
+  every time. Verdict: keep the governor for the drift and p95, but level 2 is
+  reached in seconds every run, so the three-level split still needs a milder
+  one-thread run to justify itself. `docs/MEASUREMENTS.md` holds every number
+  and the fresh-prefix installation checks (`install.sh --simulate`, SHA-256 `download --verify`,
   setup twice, selftest, support bundle); live `aivoice run` stops at PortAudio
   in this container.
 - **Instant bypass: a hotkey sends the raw microphone to the output.**

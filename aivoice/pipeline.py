@@ -31,6 +31,7 @@ import numpy as np
 from .audio.io import AudioCapture, open_player, read_wav, resolve_input, write_wav
 from .audio.vad import SpeechSegment, build_segmenter
 from .autoprofile import ProfileWatcher
+from .cloud import CloudClient, CloudError
 from .config import Config
 from .cue import Cue
 from .errors import AIVoiceError, AudioRecoveryError, ModelMissingError, StageError
@@ -91,8 +92,15 @@ class FileResult:
 
 
 class Pipeline:
-    def __init__(self, cfg: Config, *, metrics: Metrics | None = None) -> None:
+    def __init__(
+        self,
+        cfg: Config,
+        *,
+        metrics: Metrics | None = None,
+        cloud: CloudClient | None = None,
+    ) -> None:
         self.cfg = cfg
+        self.cloud = cloud
         self.metrics = metrics or Metrics(cfg.resolve(cfg.runtime.metrics_jsonl))
         self.glossary = Glossary.load(cfg.resolve(cfg.llm.glossary_path))
         self.denoiser = build_denoiser(cfg.denoise)
@@ -164,6 +172,12 @@ class Pipeline:
                 self._llm_prepared = True
             return self
         t0 = time.perf_counter()
+        if self.cloud is not None:
+            # The cloud owns STT/LLM/TTS; this process only captures, runs VAD
+            # and plays the reply, so no model is loaded (or downloaded) here.
+            log.info("cloud mode: forwarding turns to %s", self.cloud.url)
+            self._prepared = True
+            return self
         log.info("loading models...")
         self.transcriber.load()
         self.transcriber.warmup()
@@ -645,6 +659,9 @@ class Pipeline:
             if self._is_stale(item.generation):
                 log.debug("dropping stale utterance %d", item.id)
                 continue
+            if self.cloud is not None:
+                self._cloud_turn(item)
+                continue
             try:
                 with self.metrics.timer("denoise_ms"):
                     clean = self._denoise(item.audio, item.sample_rate)
@@ -1062,6 +1079,10 @@ class Pipeline:
         language: str | None = None,
     ) -> FileResult:
         self.prepare()
+        if self.cloud is not None:
+            return self._process_file_cloud(
+                input_path, output_path, language=language
+            )
         started = time.perf_counter()
         audio, sr = read_wav(input_path, target_rate=16000)
         result = FileResult()
@@ -1152,6 +1173,64 @@ class Pipeline:
             write_wav(output_path, np.zeros(0, dtype=np.float32), out_sr)
             result.output_wav = str(output_path)
         result.timings["total_ms"] = (time.perf_counter() - started) * 1000
+        return result
+
+    def _cloud_turn(self, item: Utterance) -> None:
+        """Forward one utterance to the cloud and play its reply."""
+        started = time.perf_counter()
+        cloud = self.cloud
+        if cloud is None:
+            return
+        try:
+            reply = cloud.turn(item.audio, item.sample_rate)
+        except CloudError as exc:
+            # A failed turn is reported; the raw microphone is still there for
+            # the operator (or the instant bypass), so this is not a crash.
+            log.warning("[%d] cloud turn failed: %s", item.id, exc)
+            self.metrics.counter("cloud_failed")
+            return
+        self.metrics.record("cloud_turn_ms", (time.perf_counter() - started) * 1000)
+        self.metrics.counter("cloud_turns")
+        if reply.text.strip():
+            self._log_transcript(item.id, reply.text, reply.text, self.cfg.runtime.mode)
+        if not reply.audio.size:
+            return
+        player = self.player
+        if player is None or self._is_stale(item.generation):
+            return
+        with self._gen_lock:
+            if item.generation != self._gen:
+                return
+            player.play(np.asarray(reply.audio, dtype=np.float32), reply.sample_rate)
+
+    def _process_file_cloud(
+        self, input_path: str | Path, output_path: str | Path, *, language: str | None
+    ) -> FileResult:
+        """File mode in the cloud: one request for the whole file (no local VAD).
+
+        The live path segments locally so replies start early; a file has no
+        such deadline, so the cloud does its own VAD and one round trip keeps
+        the protocol simple (the server reports how many turns it used).
+        """
+        started = time.perf_counter()
+        audio, sr = read_wav(input_path, target_rate=16000)
+        result = FileResult()
+        cloud = self.cloud
+        if cloud is None:
+            return result
+        try:
+            reply = cloud.turn(audio, sr, language=language)
+        except CloudError as exc:
+            raise AIVoiceError(f"cloud turn failed: {exc}") from exc
+        out = reply.audio if reply.audio.size else np.zeros(0, dtype=np.float32)
+        write_wav(output_path, out, reply.sample_rate)
+        result.output_wav = str(output_path)
+        result.output_text = reply.text
+        result.reason = reply.reason
+        result.language = language or ""
+        result.timings = dict(reply.timings)
+        result.timings["total_ms"] = (time.perf_counter() - started) * 1000
+        result.segments = int(result.timings.get("segments", 1))
         return result
 
     def say(self, text: str, *, output_wav: str | Path | None = None) -> None:

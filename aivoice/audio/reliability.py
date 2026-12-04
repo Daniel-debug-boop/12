@@ -297,8 +297,28 @@ class RunResult:
         }
 
 
+def _proc_status_mb(field: str) -> float | None:
+    """One value from /proc/self/status (MB), or None off Linux."""
+    try:
+        with open("/proc/self/status", encoding="ascii") as fh:
+            for line in fh:
+                if line.startswith(field + ":"):
+                    return float(line.split()[1]) / 1024.0
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
 def current_rss_mb() -> float:
-    """Resident set size right now (MB). This is not the peak: it can fall."""
+    """Resident set size right now (MB). This is not the peak: it can fall.
+
+    ``/proc`` is the standard-library path (Linux), then psutil (macOS/Windows),
+    and only then the kernel high-water mark, which is labelled as such in the
+    reports.
+    """
+    vm = _proc_status_mb("VmRSS")
+    if vm is not None:
+        return vm
     try:
         import psutil
 

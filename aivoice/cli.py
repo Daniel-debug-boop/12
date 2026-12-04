@@ -103,6 +103,11 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("-o", "--output", default="out/once.wav")
     o.add_argument("--no-vad", action="store_true", help="treat the whole file as one utterance")
     o.add_argument("--language", default=None)
+    o.add_argument(
+        "--cloud",
+        default=None,
+        help="send the file to your own cloud relay (aivoice cloud-serve URL)",
+    )
 
     s = sub.add_parser("say", parents=[common], help="speak text into the virtual mic")
     s.add_argument("text", nargs="+")
@@ -239,6 +244,18 @@ def build_parser() -> argparse.ArgumentParser:
     lic.add_argument("--json", action="store_true", help="machine-readable summary")
 
     su = sub.add_parser("setup", parents=[common], help="first-run setup wizard")
+    cs = sub.add_parser(
+        "cloud-serve",
+        parents=[common],
+        help="run the cloud relay: models here, thin clients forward turns",
+    )
+    cs.add_argument("--host", default="127.0.0.1")
+    cs.add_argument("--port", type=int, default=8443)
+    cs.add_argument("--token-file", default=None, help="shared bearer token file")
+    cs.add_argument("--tls-cert", default=None, help="certificate for direct TLS")
+    cs.add_argument("--tls-key", default=None)
+    cs.add_argument("--profile", default=None, help="latency profile on the cloud")
+    cs.add_argument("--mode", choices=["assistant", "translate"], default=None)
     su.add_argument(
         "--simulate",
         action="store_true",
@@ -385,9 +402,12 @@ def cmd_run(args) -> int:
             return 2
         cfg.llm.backend = args.backend
     cfg.validate()
+    if args.cloud and cfg.runtime.mode == "passthrough":
+        print("error: --cloud cannot be combined with passthrough", file=sys.stderr)
+        return 2
     from .pipeline import Pipeline
 
-    pipe = Pipeline(cfg)
+    pipe = Pipeline(cfg, cloud=_cloud_client(args.cloud))
     exporter = None
     try:
         if cfg.runtime.metrics_http:
@@ -408,11 +428,67 @@ def cmd_run(args) -> int:
     return 0
 
 
+def _cloud_client(url: str | None):
+    if not url:
+        return None
+    from .cloud import CloudClient
+
+    return CloudClient(url)
+
+
+def cmd_cloud_serve(args) -> int:
+    cfg = _cfg(args)
+    if args.profile:
+        from .autoprofile import apply_profile
+
+        apply_profile(cfg, args.profile)
+    if args.mode:
+        cfg.runtime.mode = args.mode
+    token = None
+    if args.token_file:
+        token = Path(args.token_file).read_text(encoding="utf-8").strip()
+    else:
+        token = os.environ.get("AIVOICE_CLOUD_TOKEN") or None
+    from .cloud import CloudError, CloudServer, pipeline_handler
+    from .pipeline import Pipeline
+
+    pipe = Pipeline(cfg)
+    pipe.prepare()
+    try:
+        server = CloudServer(
+            pipeline_handler(pipe),
+            host=args.host,
+            port=args.port,
+            token=token,
+            tls_cert=args.tls_cert,
+            tls_key=args.tls_key,
+        )
+    except CloudError as exc:
+        pipe.stop()
+        return _fail(exc)
+    except OSError as exc:
+        pipe.stop()
+        return _fail(CloudError(f"cannot bind {args.host}:{args.port}: {exc}"))
+    print(
+        f"cloud relay on {server.url}  token={'set' if token else 'off (loopback only)'}",
+        file=sys.stderr,
+        flush=True,
+    )
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.close()
+        pipe.stop()
+    return 0
+
+
 def cmd_once(args) -> int:
     cfg = _cfg(args)
     from .pipeline import Pipeline
 
-    pipe = Pipeline(cfg)
+    pipe = Pipeline(cfg, cloud=_cloud_client(args.cloud))
     try:
         result = pipe.process_file(args.input, args.output, use_vad=not args.no_vad,
                                    language=args.language)
@@ -1626,7 +1702,7 @@ def main(argv: list[str] | None = None) -> int:
         "doctor": cmd_doctor, "ui": cmd_ui, "hardware": cmd_hardware, "devices": cmd_devices, "route": cmd_route,
         "profile": cmd_profile, "packs": cmd_packs, "download": cmd_download,
         "config": cmd_config, "glossary": cmd_glossary, "support": cmd_support,
-        "setup": cmd_setup, "consent": cmd_consent, "license": cmd_license,
+        "setup": cmd_setup, "cloud-serve": cmd_cloud_serve, "consent": cmd_consent, "license": cmd_license,
         "upgrade": cmd_upgrade, "privacy": cmd_privacy,
     }
     from .lock import acquire as _acquire_lock

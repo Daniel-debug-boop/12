@@ -52,6 +52,7 @@ class QualityGovernor:
         self._pending = 0
         self._pending_since = clock()
         self._lock = threading.Lock()
+        self._cpu = CpuMeter()
         self._last_cpu: float | None = None
         self._last_latency: float | None = None
 
@@ -78,7 +79,7 @@ class QualityGovernor:
         if not self.cfg.enabled:
             return self.level
         if cpu_percent is None:
-            cpu_percent = _process_cpu_percent()
+            cpu_percent = self._cpu.percent()
         with self._lock:
             if cpu_percent is not None:
                 self._last_cpu = cpu_percent
@@ -145,11 +146,30 @@ class QualityGovernor:
         return self._last_cpu / cpus
 
 
-def _process_cpu_percent() -> float | None:
-    """This process in psutil units: 100 = one core, so divide by CPU count."""
-    try:
-        import psutil
+class CpuMeter:
+    """This process's CPU in the psutil convention: 100 == one full core.
 
-        return float(psutil.Process().cpu_percent())
-    except Exception:  # noqa: BLE001 - CPU numbers are optional
-        return None
+    ``os.times()`` is standard library and exists on POSIX and Windows, so the
+    governor needs no psutil (which is only a development dependency for the
+    benchmark's sampling). A value above 100 % is a multi-threaded process.
+    """
+
+    def __init__(self) -> None:
+        self._last = self._read()
+        self._last_at = time.monotonic()
+
+    @staticmethod
+    def _read() -> float:
+        t = os.times()
+        return t.user + t.system + t.children_user + t.children_system
+
+    def percent(self) -> float | None:
+        now = time.monotonic()
+        busy = self._read()
+        dt = now - self._last_at
+        if dt <= 0.0:
+            return None
+        core_percent = (busy - self._last) / dt * 100.0
+        self._last = busy
+        self._last_at = now
+        return max(0.0, core_percent)

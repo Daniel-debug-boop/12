@@ -33,10 +33,36 @@ The idle slope is nearly flat (+10.7 ms on 1326 ms), so **the output does not
 become increasingly delayed over a long call** (10 turns; the turn-total slope
 is −74 ms/turn). Under overload the *un-governed* pipeline accumulates
 +405 ms of extra delay per turn: by the tenth turn the reply is already several
-seconds behind. With the governor engaged (level 2: LLM off, lean STT, denoise
-off) the drift flips negative (−282 ms/turn), but p50 does **not** improve over
-the un-governed run: the governor removes growth, not the contention itself.
-That is the honest claim the numbers support.
+seconds behind.
+
+The governor was then re-run **three times** on the same 8-turn overload
+(three busy threads), after psutil was removed from the runtime:
+
+| Run | First audio p50 | p95 | max | Drift/turn | Governor |
+|---|---|---|---|---|---|
+| 1 | 6100 ms | 6818 ms | 6914 ms | −201.3 ms | level 2 |
+| 2 | 6092 ms | 7456 ms | 7501 ms | −335.7 ms | level 2 |
+| 3 | 6349 ms | 7072 ms | 7108 ms | −191.8 ms | level 2 |
+| mean | **6180 ms** | — | — | **−243 ms** | — |
+
+All three slopes are negative: growth stops. p95 is 6.8–7.5 s against 9.0 s
+un-governed. p50 is 6.1–6.3 s and does **not** improve over the single
+un-governed sample (5.9 s): the governor removes accumulation and the tail,
+not the contention itself p50. There is one un-governed overload sample and
+three governed ones, so p50 is not a controlled comparison; the consistent
+result is the drift sign and the p95 gap.
+
+**Verdict on the three levels:** keep the governor, because drift +405 →
+negative and p95 9017 → 6818–7456 ms are the outcomes the checks asked for.
+But level 2 is reached in every run within seconds, so this overload only
+proves that *skipping the LLM first, then the lean STT/denoise* is better than
+nothing; it does not prove level 1 alone is enough. Test with one busy thread
+before claiming the three-level split pays for itself; the evidence would
+support two states if level 1 is never useful on its own.
+
+CPU sampling and RSS no longer need psutil: `CpuMeter` reads `os.times()` and
+`current_rss_mb` reads `/proc/self/status` (both standard library), with the
+same 100 == one-core convention. `psutil` is gone from `requirements-dev.txt`.
 
 Turn total (paste + rewrite + synthesis), idle: p50 1850 ms, p95 2731 ms, max
 2826 ms. Warm first-audio p50 1344 ms.

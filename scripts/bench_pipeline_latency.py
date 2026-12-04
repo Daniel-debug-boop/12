@@ -50,6 +50,7 @@ from aivoice.audio.wer_corpus import (
     read_utterance,
 )
 from aivoice.config import PROJECT_ROOT, load_config
+from aivoice.governor import CpuMeter
 from aivoice.pipeline import Pipeline
 
 log = logging.getLogger("bench_latency")
@@ -95,14 +96,11 @@ class _CpuSampler:
         self._thread.start()
 
     def _run(self) -> None:
-        try:
-            import psutil
-
-            proc = psutil.Process()
-            while not self._stop.wait(self.interval):
-                self.samples.append(float(proc.cpu_percent()))
-        except Exception as exc:  # noqa: BLE001 - CPU numbers are optional
-            log.warning("CPU sampling unavailable: %s", exc)
+        meter = CpuMeter()
+        while not self._stop.wait(self.interval):
+            value = meter.percent()
+            if value is not None:
+                self.samples.append(value)
 
     def stop(self) -> None:
         self._stop.set()
@@ -246,7 +244,7 @@ def run(
             "after_long_call": rss_long_call,
             "after_shutdown": rss_after_shutdown,
             "peak": peak,
-            "note": "current is psutil RSS; peak is the kernel high-water mark",
+            "note": "current is /proc VmRSS (or psutil), peak is the kernel high-water mark",
         },
         "cpu": sampler.summary(),
         "overload": {

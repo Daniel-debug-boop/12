@@ -101,6 +101,13 @@ and releasing the key resumes the AI. Counters: `bypass_engaged`,
 | LLM | Qwen2.5-1.5B Instruct Q4_K_M | 1.8 s | 2.0 s |
 | TTS | Piper medium ONNX | 0.4 s | 0.5 s |
 
+**Cloud is your machine, not a vendor.** `aivoice cloud-serve` runs the heavy
+stages on your Azure/Google VM or any server; a Shadow PC, laptop or phone app
+speaking the same JSON forwards voice there and plays the reply, with no models
+or GPU in the thin client. The contract, the HTTPS-proxy setup and the measured
+loopback turns (2.3–4.5 s wall, 1.9–3.9 s cloud) are in
+[`docs/CLOUD.md`](docs/CLOUD.md).
+
 Measured here on the 4 vCPU / 8 GB VM, with an overloaded run and the governor:
 first audio p50 1326 ms / p95 1534 ms idle, 5872 / 9017 ms with three busy
 threads, +405 ms/turn drift there versus +10.7 ms/turn idle; startup RAM 86 MB,
@@ -288,6 +295,8 @@ aivoice run --ptt                      # push-to-talk (Enter/Enter or socket)
 aivoice run --ptt --ptt-socket /tmp/ptt.sock
 aivoice run --bypass-key f9             # hold f9: raw mic -> output
 aivoice run --bypass-socket /tmp/bypass.sock
+aioice cloud-serve --token-file /etc/aivoice.token   # your cloud
+aioice run --cloud https://voice.example.com         # thin client
 aivoice inbound                        # translate the OTHER person into headphones
 aivoice once in.wav -o out.wav
 aivoice say "hello"                    # speak into the virtual mic
