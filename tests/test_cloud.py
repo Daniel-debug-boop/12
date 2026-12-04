@@ -34,7 +34,7 @@ def _pair(token: str | None = "secret") -> tuple[CloudServer, CloudClient]:
 
 
 def test_a_turn_round_trips_audio_and_text() -> None:
-    server, _client = _pair()
+    server, client = _pair()
     try:
         audio = (np.sin(np.arange(3200) / 7.0) * 0.2).astype(np.float32)
         reply = client.turn(audio, 16000, language="en")
